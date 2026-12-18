@@ -68,12 +68,30 @@ test("a failed gap with no newer request leaves nothing pending and skips remain
   expect(h.st.pending).toBeUndefined();
 });
 
-test("partial stops the loop and the range is not marked loaded", async () => {
+test("partial stops the loop: the next gap is never requested and nothing stays pending", async () => {
+  const h = harness();
+  h.st.pending = R("2026-12-10", "2026-12-12");
+  let p = h.run(); await h.settle("ok"); await p; // loaded now covers the middle: two gaps below
+  h.st.pending = R("2026-12-01", "2026-12-20");
+  p = h.run(); await h.settle("partial");
+  expect(h.calls.slice(1)).toEqual([R("2026-12-01", "2026-12-10")]); // 12-12..12-20 never requested
+  expect(h.open).toBe(0);
+  await p;
+  expect(h.st.pending).toBeUndefined();
+  expect(h.st.draining).toBe(false);
+});
+
+test("partial with a newer request pending: stops and keeps the newer request", async () => {
   const h = harness();
   h.st.pending = R("2026-12-01", "2026-12-08");
-  const p = h.run(); await h.settle("partial"); await p;
-  expect(h.loaded).toEqual([]);
+  const p = h.run();
+  const newer = R("2026-12-20", "2026-12-27");
+  h.st.pending = newer;
+  await h.settle("partial");
   expect(h.calls).toHaveLength(1);
+  expect(h.open).toBe(0);
+  await p;
+  expect(h.st.pending).toEqual(newer);
 });
 
 test("busy re-queues once and is bounded", async () => {
