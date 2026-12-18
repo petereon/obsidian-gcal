@@ -7,7 +7,7 @@ import type { Report } from "./reconcile";
 import { displayTitle, type EventRecord, newId, type Store } from "./schema";
 import { defaultSettings, GcalSettingTab, type Settings } from "./settings";
 import { parseStore, serializeStore, StoreError } from "./store";
-import { fetchAll, formatReport, syncText, titleIndex, windowFor } from "./sync";
+import { fetchAll, formatReport, hasChanges, intervalMs, syncText, titleIndex, windowFor } from "./sync";
 
 // requestUrl with throw:false; a non-JSON body becomes json: undefined. Headers never reach an error message.
 const fetchJson: FetchJson = async (url, headers) => {
@@ -29,11 +29,14 @@ export default class GcalEventsPlugin extends Plugin {
   private canonical = new Map<string, string>(); // any record id or alias -> canonical id
   refs = new RefIndex((id) => this.canonical.get(id));
   private syncing = false;
+  private intervalId?: number;
+  private startupTimer?: number;
 
   async onload() {
     this.settings = { ...defaultSettings(), ...(await this.loadData()) };
     this.addSettingTab(new GcalSettingTab(this.app, this));
     this.addCommand({ id: "sync-now", name: "Sync now", callback: () => this.sync() });
+    this.scheduleSync();
     this.registerView(AGENDA_VIEW, (leaf) => new AgendaView(leaf, this));
     this.addRibbonIcon("calendar", "Open calendar agenda", () => void this.openAgenda());
     this.addCommand({ id: "open-agenda", name: "Open agenda", callback: () => void this.openAgenda() });
@@ -81,7 +84,23 @@ export default class GcalEventsPlugin extends Plugin {
       void this.indexNotes();
       void this.loadStore();
       this.registerEvent(this.app.vault.on("modify", (f) => { if (f.path === this.yamlPath()) void this.loadStore(); }));
+      const s = this.settings;
+      if (s.syncOnStartup && s.gcloudPath && s.quotaProject) {
+        this.startupTimer = window.setTimeout(() => void this.sync({ silent: true }), 5000);
+      }
     });
+  }
+
+  onunload() {
+    window.clearTimeout(this.startupTimer); // registerInterval clears the interval itself
+  }
+
+  // (Re)arms the interval from settings; called on load and when syncIntervalMinutes changes. 0 / invalid = off.
+  scheduleSync() {
+    window.clearInterval(this.intervalId);
+    this.intervalId = undefined;
+    const ms = intervalMs(this.settings.syncIntervalMinutes);
+    if (ms) this.registerInterval((this.intervalId = window.setInterval(() => void this.sync({ silent: true }), ms)));
   }
 
   async saveSettings() {
@@ -193,10 +212,11 @@ export default class GcalEventsPlugin extends Plugin {
     return listCalendars(fetchJson, authHeaders(await getToken(s.gcloudPath), s.quotaProject));
   }
 
-  async sync() {
-    if (this.syncing) return void new Notice("Calendar sync already running.");
+  // silent (startup, interval): no Notice for "already running", missing config, or a run that changed nothing. Errors still show.
+  async sync({ silent = false } = {}) {
+    if (this.syncing) return silent ? undefined : void new Notice("Calendar sync already running.");
     const s = this.settings;
-    if (!s.gcloudPath || !s.quotaProject) return void new Notice("Set the gcloud path and quota project in the plugin settings.");
+    if (!s.gcloudPath || !s.quotaProject) return silent ? undefined : void new Notice("Set the gcloud path and quota project in the plugin settings.");
     this.syncing = true;
     try {
       const now = new Date();
@@ -223,7 +243,7 @@ export default class GcalEventsPlugin extends Plugin {
         return void new Notice(`Calendar sync could not write ${path}.`);
       }
       await this.loadStore();
-      if (report) new Notice(formatReport(report, (id) => this.title(id) ?? id));
+      if (report && !(silent && !hasChanges(report))) new Notice(formatReport(report, (id) => this.title(id) ?? id));
     } finally {
       this.syncing = false;
     }

@@ -68,7 +68,10 @@ export class GcalSettingTab extends PluginSettingTab {
         t.inputEl.type = "number";
         t.setValue(String(s[key])).onChange(async (v) => {
           const n = Number(v);
-          if (Number.isInteger(n) && n >= 0) { s[key] = n; await save(); }
+          if (Number.isInteger(n) && n >= 0) {
+            s[key] = n; await save();
+            if (key === "syncIntervalMinutes") this.plugin.scheduleSync();
+          }
         });
       });
     num("Days back", "pastDays", "Start of the sync window.");

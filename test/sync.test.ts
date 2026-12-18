@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fetchAll, formatReport, syncText, titleIndex, windowFor } from "../src/sync";
+import { fetchAll, formatReport, hasChanges, intervalMs, syncText, titleIndex, windowFor } from "../src/sync";
 import { parseStore, serializeStore, StoreError } from "../src/store";
 import { GcalError, type FetchJson } from "../src/gcal";
 import type { EventRecord } from "../src/schema";
@@ -134,5 +134,26 @@ describe("fetchAll", () => {
   test("calendarList failure propagates (caller aborts the sync)", async () => {
     const { fj } = fake({ calendarList: async () => ({ status: 401, json: { error: { code: 401 } } }) });
     await expect(fetchAll(fj, {}, ["primary"], WIN, () => {}, noSleep)).rejects.toBeInstanceOf(GcalError);
+  });
+});
+
+describe("intervalMs", () => {
+  test("minutes → ms; NaN, negative, zero and non-numbers mean off (0)", () => {
+    expect(intervalMs(15)).toBe(900_000);
+    for (const bad of [0, -5, NaN, Infinity, undefined as unknown as number, "5" as unknown as number]) expect(intervalMs(bad)).toBe(0);
+  });
+  test("clamped to the largest delay setInterval accepts (larger values fire immediately)", () => {
+    expect(intervalMs(1e9)).toBe(2_147_483_647);
+  });
+});
+
+describe("hasChanges", () => {
+  const empty = { added: [], rescheduled: [], cancelled: [], missing: [], possibleDuplicates: [] as [string, string][] };
+  test("false for an empty report, even with standing possible duplicates", () => {
+    expect(hasChanges(empty)).toBe(false);
+    expect(hasChanges({ ...empty, possibleDuplicates: [["a", "b"]] })).toBe(false);
+  });
+  test("true when anything was added, rescheduled, cancelled or went missing", () => {
+    for (const k of ["added", "rescheduled", "cancelled", "missing"] as const) expect(hasChanges({ ...empty, [k]: ["evt-aaaaaaaa"] })).toBe(true);
   });
 });

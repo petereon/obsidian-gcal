@@ -25,6 +25,13 @@ export function formatReport(r: Report, titleOf: (id: string) => string): string
   return `+${r.added.length} new, ${r.rescheduled.length} rescheduled${resched}, ${r.cancelled.length} cancelled, ${r.missing.length} missing${dups}`;
 }
 
+// Silent runs (startup, interval) stay quiet unless something changed; standing possible duplicates do not count.
+export const hasChanges = (r: Report) => !!(r.added.length || r.rescheduled.length || r.cancelled.length || r.missing.length);
+
+// Settings minutes → setInterval delay. NaN, negative or non-numeric = off (0). Clamped: a delay over 2^31-1 ms makes setInterval fire at once.
+export const intervalMs = (minutes: number) =>
+  Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes * 60_000, 2_147_483_647) : 0;
+
 export const windowFor = (now: Date, pastDays: number, futureDays: number) => ({
   timeMin: new Date(now.getTime() - pastDays * DAY).toISOString(),
   timeMax: new Date(now.getTime() + futureDays * DAY).toISOString(),
