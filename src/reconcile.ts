@@ -1,0 +1,92 @@
+import { type EventRecord, type GEvent, type GTime, instant, newId, type Remote, splitGoogleEvent, type Store } from "./schema";
+
+export interface FetchedCalendar { calendarId: string; accessRole?: string; primary?: boolean; timeZone?: string; events: GEvent[]; ok: boolean }
+export interface Report { added: string[]; rescheduled: string[]; cancelled: string[]; missing: string[]; possibleDuplicates: [string, string][] }
+type Opts = { now: string; windowStart: string; windowEnd: string };
+
+export function dedupKey(g: { iCalUID?: string; originalStartTime?: GTime }): string {
+  return `${g.iCalUID}|${instant(g.originalStartTime) ?? ""}`;
+}
+
+const recordKey = (r: Remote) => dedupKey({ iCalUID: r.ical_uid, originalStartTime: r.original_start_time ?? undefined });
+const hasRef = (r: Remote, cal: string, id: string) =>
+  (r.calendar_id === cal && r.id === id) || r.also_in.some((a) => a.calendar_id === cal && a.id === id);
+
+export function reconcile(input: Store, fetched: FetchedCalendar[], opts: Opts): { store: Store; report: Report } {
+  const store = structuredClone(input);
+  const report: Report = { added: [], rescheduled: [], cancelled: [], missing: [], possibleDuplicates: [] };
+  const taken = new Set(store.events.flatMap((r) => [r.id, ...r.ids]));
+  const primary = new Map(fetched.map((f) => [f.calendarId, !!f.primary]));
+  // Canonical preference: owner, then primary calendar, then whoever was seen first (ties keep the incumbent).
+  const rank = (cal: string, role?: string) => (role === "owner" ? 0 : primary.get(cal) ? 1 : 2);
+
+  for (const fc of fetched) {
+    for (const raw of fc.events) {
+      const g = structuredClone(raw); // body objects must not alias the caller's events
+      const key = g.iCalUID ? dedupKey(g as { iCalUID?: string; originalStartTime?: GTime }) : undefined; // no UID → never key-match
+      // ponytail: linear scan per event, O(events × records); index by ref/key if stores grow past a few thousand.
+      const hits = store.events.filter((r) => r.remote && (hasRef(r.remote, fc.calendarId, g.id) || recordKey(r.remote) === key));
+
+      if (g.status === "cancelled") continue; // no record → skip; existing record → Task 3
+
+      const { body, remote } = splitGoogleEvent(g, { calendarId: fc.calendarId, accessRole: fc.accessRole, calendarTimeZone: fc.timeZone, now: opts.now });
+      if (!hits.length) {
+        const id = newId(taken); taken.add(id);
+        store.events.push({ id, ids: [], tags: [], notes: "", reschedules: [], ...body, remote });
+        report.added.push(id);
+        continue;
+      }
+
+      const r = merge(store, hits);
+      const cur = r.remote!;
+      if (cur.calendar_id === fc.calendarId && cur.id === g.id) {
+        if (cur.etag === remote.etag) cur.synced_at = opts.now;
+        else replace(store, r, body, remote);
+      } else if (rank(fc.calendarId, fc.accessRole) < rank(cur.calendar_id, cur.access_role)) {
+        // Better copy: promote it, demote the old canonical into also_in.
+        cur.also_in = [{ calendar_id: cur.calendar_id, id: cur.id, etag: cur.etag },
+          ...cur.also_in.filter((a) => !(a.calendar_id === fc.calendarId && a.id === g.id))];
+        replace(store, r, body, remote);
+      } else {
+        const a = cur.also_in.find((x) => x.calendar_id === fc.calendarId && x.id === g.id);
+        if (a) a.etag = remote.etag;
+        else cur.also_in.push({ calendar_id: fc.calendarId, id: g.id, etag: remote.etag });
+      }
+    }
+  }
+
+  const active = store.events.filter((r) => r.remote?.state === "active" && r.summary !== undefined);
+  for (let i = 0; i < active.length; i++)
+    for (let j = i + 1; j < active.length; j++) {
+      const [a, b] = [active[i], active[j]];
+      if (a.summary === b.summary && instant(a.start as GTime) === instant(b.start as GTime) && recordKey(a.remote!) !== recordKey(b.remote!))
+        report.possibleDuplicates.push([a.id, b.id]);
+    }
+
+  return { store, report };
+}
+
+// Fold several records into the earliest-seen one (ties: array order). Losers' IDs stay resolvable via `ids`.
+function merge(store: Store, hits: EventRecord[]): EventRecord {
+  const [w, ...losers] = [...hits].sort((a, b) => a.remote!.first_seen_at.localeCompare(b.remote!.first_seen_at));
+  for (const l of losers) {
+    w.ids.push(l.id, ...l.ids);
+    w.tags = [...new Set([...w.tags, ...l.tags])];
+    w.notes = [w.notes, l.notes].filter(Boolean).join("\n\n");
+    w.reschedules.push(...l.reschedules);
+    for (const a of [{ calendar_id: l.remote!.calendar_id, id: l.remote!.id, etag: l.remote!.etag }, ...l.remote!.also_in])
+      if (!hasRef(w.remote!, a.calendar_id, a.id)) w.remote!.also_in.push(a);
+    store.events.splice(store.events.indexOf(l), 1);
+  }
+  return w;
+}
+
+// Overwrite a record from Google; only the envelope and first_seen_at/also_in survive.
+function replace(store: Store, r: EventRecord, body: Record<string, unknown>, remote: Remote) {
+  const next: EventRecord = {
+    ...body, id: r.id, ids: r.ids, tags: r.tags, notes: r.notes, reschedules: r.reschedules,
+    remote: { ...remote, first_seen_at: r.remote!.first_seen_at, also_in: r.remote!.also_in },
+  };
+  if (next.summary === undefined && r.summary !== undefined) next.summary = r.summary;
+  store.events[store.events.indexOf(r)] = next;
+}

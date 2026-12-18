@@ -1,4 +1,5 @@
 import type { GEvent, Store } from "../src/schema";
+import type { FetchedCalendar } from "../src/reconcile";
 
 export function gev(over: Partial<GEvent> = {}): GEvent {
   return {
@@ -23,3 +24,9 @@ export function gev(over: Partial<GEvent> = {}): GEvent {
 }
 
 export const emptyStore: Store = { version: 1, events: [] };
+
+export function cal(calendarId: string, events: GEvent[], over: Partial<FetchedCalendar> = {}): FetchedCalendar {
+  return { calendarId, accessRole: "owner", events, ok: true, ...over };
+}
+
+export const OPTS = { now: "2026-12-19T08:00:00Z", windowStart: "2026-09-19T00:00:00Z", windowEnd: "2027-12-18T00:00:00Z" };
