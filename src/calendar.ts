@@ -44,12 +44,12 @@ export class CalendarView extends ItemView {
   private navigated = true; // mode/anchor changed since the last render: grid scrollers start fresh
   private today = "";
   private icons = new Map<string, TaskState>(); // per render: task-icon state by record id
-  private bodyEl?: HTMLElement;
-  private detailEl?: HTMLElement;
-  private scrollEl?: HTMLElement;
-  private gridEl?: HTMLElement;
+  private gcalBodyEl?: HTMLElement;
+  private gcalDetailEl?: HTMLElement;
+  private gcalScrollEl?: HTMLElement;
+  private gcalGridEl?: HTMLElement;
   private cols: HTMLElement[] = [];
-  private headingEl!: HTMLElement; // not titleEl: View already has one, and a class field would overwrite it with undefined
+  private gcalTitleEl!: HTMLElement; // gcal-prefixed DOM fields: a plain titleEl/scrollEl/... would overwrite the base View's own member with undefined
   private prevBtn!: HTMLElement;
   private nextBtn!: HTMLElement;
   private modeSel!: HTMLSelectElement;
@@ -67,7 +67,7 @@ export class CalendarView extends ItemView {
     root.empty();
     root.addClass("gcal-cal");
     this.buildToolbar(root.createDiv("gcal-cal-toolbar"));
-    this.bodyEl = root.createDiv("gcal-cal-body");
+    this.gcalBodyEl = root.createDiv("gcal-cal-body");
     // one shared hook that redraws every open calendar view; cleared when the last one closes
     this.plugin.onLoadedChange = this.plugin.renderCalendars;
     this.registerInterval(window.setInterval(() => this.tick(), 60_000));
@@ -76,7 +76,7 @@ export class CalendarView extends ItemView {
 
   async onClose() {
     if (!this.plugin.calendars().some((v) => v !== this)) this.plugin.onLoadedChange = undefined;
-    this.bodyEl = undefined;
+    this.gcalBodyEl = undefined;
     this.contentEl.empty();
   }
 
@@ -100,7 +100,7 @@ export class CalendarView extends ItemView {
     };
     this.prevBtn = step(-1, "chevron-left");
     this.nextBtn = step(1, "chevron-right");
-    this.headingEl = bar.createDiv({ cls: "gcal-cal-title", attr: { "aria-live": "polite" } });
+    this.gcalTitleEl = bar.createDiv({ cls: "gcal-cal-title", attr: { "aria-live": "polite" } });
     this.modeSel = bar.createEl("select", { cls: "dropdown gcal-cal-mode", attr: { "aria-label": "View" } });
     this.modeSel.createEl("option", { value: "week", text: "Week" });
     this.modeSel.createEl("option", { value: "month", text: "Month" });
@@ -124,7 +124,7 @@ export class CalendarView extends ItemView {
 
   /** Full redraw of grid and detail from the store; called on navigation and whenever the store or note refs change. */
   render() {
-    const body = this.bodyEl;
+    const body = this.gcalBodyEl;
     if (!body) return;
     // every scroller the view builds carries data-gcal-scroll=<role>; a data refresh keeps all of them
     const scrolls = new Map(Array.from(body.querySelectorAll<HTMLElement>("[data-gcal-scroll]"), (e) => [e.dataset.gcalScroll!, e.scrollTop]));
@@ -134,13 +134,13 @@ export class CalendarView extends ItemView {
     const focusKey = active instanceof HTMLElement && body.contains(active) ? active.dataset.gcalKey : undefined;
 
     body.empty();
-    this.scrollEl = this.gridEl = undefined;
+    this.gcalScrollEl = this.gcalGridEl = undefined;
     this.cols = [];
     this.icons.clear();
     this.today = ymd(new Date());
 
     const kind = this.mode === "week" ? "week" : "month";
-    this.headingEl.setText(toolbarTitle(this.mode, this.anchor));
+    this.gcalTitleEl.setText(toolbarTitle(this.mode, this.anchor));
     this.modeSel.value = this.mode;
     this.prevBtn.setAttribute("aria-label", `Previous ${kind}`);
     this.nextBtn.setAttribute("aria-label", `Next ${kind}`);
@@ -148,7 +148,7 @@ export class CalendarView extends ItemView {
     const main = body.createDiv("gcal-cal-main");
     if (this.mode === "week") this.renderWeek(main);
     else this.renderMonth(main);
-    this.detailEl = body.createDiv({ cls: "gcal-cal-detail", attr: { role: "region", "aria-label": "Event details", "data-gcal-scroll": "detail" } });
+    this.gcalDetailEl = body.createDiv({ cls: "gcal-cal-detail", attr: { role: "region", "aria-label": "Event details", "data-gcal-scroll": "detail" } });
     this.renderDetail();
 
     // navigation: grid scrollers start at the top (week grid: initial-scroll rule); the detail keeps its place either way
@@ -162,7 +162,7 @@ export class CalendarView extends ItemView {
 
   private applyScroll() {
     if (this.mode !== "week") return void (this.scrollPending = false);
-    const grid = this.gridEl, scroll = this.scrollEl;
+    const grid = this.gcalGridEl, scroll = this.gcalScrollEl;
     if (!grid || !scroll || !grid.offsetHeight) return; // hidden view: retry on resize / next render
     const week = weekRange(this.anchor);
     const occs = occurrences(this.plugin.events(), week);
@@ -173,7 +173,7 @@ export class CalendarView extends ItemView {
   }
 
   private placeNow() {
-    this.bodyEl?.querySelectorAll(".gcal-now").forEach((e) => e.remove());
+    this.gcalBodyEl?.querySelectorAll(".gcal-now").forEach((e) => e.remove());
     if (this.mode !== "week") return;
     const pos = nowLine(weekRange(this.anchor), new Date());
     if (pos && this.cols[pos.col]) this.cols[pos.col].createDiv({ cls: "gcal-now", attr: { "aria-hidden": "true" } }).style.top = pct(pos.frac);
@@ -247,10 +247,10 @@ export class CalendarView extends ItemView {
       this.titleLine(el, b.rec);
     }
 
-    this.scrollEl = wrap.createDiv({ cls: "gcal-week-scroll", attr: { "data-gcal-scroll": "week-grid" } });
-    const sc = this.scrollEl;
+    this.gcalScrollEl = wrap.createDiv({ cls: "gcal-week-scroll", attr: { "data-gcal-scroll": "week-grid" } });
+    const sc = this.gcalScrollEl;
     sc.addEventListener("scroll", () => { if (Math.abs(sc.scrollTop - this.autoTop) > 2) this.scrollPending = false; }); // user scrolled: keep their place
-    const grid = (this.gridEl = sc.createDiv("gcal-week-grid"));
+    const grid = (this.gcalGridEl = sc.createDiv("gcal-week-grid"));
     const hours = grid.createDiv({ cls: "gcal-gutter gcal-week-hours", attr: { "aria-hidden": "true" } });
     for (let h = 1; h < 24; h++) hours.createDiv({ cls: "gcal-hour", text: hm(h * 60) }).style.top = pct(h / 24);
     for (const d of days) {
@@ -318,18 +318,18 @@ export class CalendarView extends ItemView {
 
   private select(id: string | undefined) {
     this.selected = id;
-    this.bodyEl?.querySelectorAll<HTMLElement>(".gcal-ev").forEach((e) => e.toggleClass("is-selected", !!id && e.dataset.gcalId === id));
-    if (this.detailEl) {
+    this.gcalBodyEl?.querySelectorAll<HTMLElement>(".gcal-ev").forEach((e) => e.toggleClass("is-selected", !!id && e.dataset.gcalId === id));
+    if (this.gcalDetailEl) {
       this.renderDetail();
-      this.detailEl.scrollTop = 0;
+      this.gcalDetailEl.scrollTop = 0;
     }
   }
 
   private renderDetail() {
-    const el = this.detailEl!;
+    const el = this.gcalDetailEl!;
     el.empty();
     const r = this.selectedRecord();
-    this.bodyEl?.toggleClass("has-detail", !!r);
+    this.gcalBodyEl?.toggleClass("has-detail", !!r);
     if (!r) return;
 
     const head = el.createDiv("gcal-detail-head");
