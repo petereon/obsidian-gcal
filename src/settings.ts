@@ -60,7 +60,7 @@ export class GcalSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName("Events file")
       .setDesc("Vault-relative path ending in .yaml or .yml (no leading /, no .. or empty segments). Invalid paths are never written.")
       .addText((t) => t.setValue(s.yamlPath).onChange(async (v) => {
-        s.yamlPath = v.trim(); this.plugin.loaded = []; await save();
+        s.yamlPath = v.trim(); this.plugin.clearLoaded(); await save();
         if (validYamlPath(s.yamlPath)) void this.plugin.loadStore();
       }));
 
@@ -78,7 +78,7 @@ export class GcalSettingTab extends PluginSettingTab {
 
     new Setting(containerEl).setName("Calendars").setDesc("Comma-separated calendar IDs; \"primary\" is your main calendar.")
       .addText((t) => t.setValue(s.calendarIds.join(", ")).onChange(async (v) => {
-        s.calendarIds = v.split(",").map((x) => x.trim()).filter(Boolean); this.plugin.loaded = []; await save();
+        s.calendarIds = v.split(",").map((x) => x.trim()).filter(Boolean); this.plugin.clearLoaded(); await save();
       }))
       .addButton((b) => b.setButtonText("Load my calendars").onClick(async () => {
         try {
@@ -95,7 +95,7 @@ export class GcalSettingTab extends PluginSettingTab {
         .addToggle((t) => t.setValue(on()).onChange(async (v) => {
           s.calendarIds = s.calendarIds.filter((id) => id !== c.id && !(c.primary && id === "primary"));
           if (v) s.calendarIds.push(c.id);
-          this.plugin.loaded = [];
+          this.plugin.clearLoaded();
           await save();
           this.display();
         }));

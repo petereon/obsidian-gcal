@@ -8,7 +8,8 @@ import { displayTitle, type EventRecord, newId, type Store } from "./schema";
 import { defaultSettings, GcalSettingTab, type Settings } from "./settings";
 import { parseStore, serializeStore, StoreError } from "./store";
 import { fetchAll, formatReport, hasChanges, intervalMs, syncText, titleIndex, validYamlPath, windowForRange } from "./sync";
-import { addDays, mergeRanges, missingParts, type Range, weekRange, withMargin, ymd } from "./range";
+import { drain, type LoadState, type SyncResult } from "./loader";
+import { addDays, mergeRanges, type Range, weekRange, withMargin, ymd } from "./range";
 
 // requestUrl with throw:false; a non-JSON body becomes json: undefined. Headers never reach an error message.
 const fetchJson: FetchJson = async (url, headers) => {
@@ -32,10 +33,10 @@ export default class GcalEventsPlugin extends Plugin {
   private canonical = new Map<string, string>(); // any record id or alias -> canonical id
   refs = new RefIndex((id) => this.canonical.get(id));
   private syncing = false;
-  loaded: Range[] = []; // session only: merged ranges fetched successfully since load (or since yamlPath/calendarIds changed)
+  loaded: Range[] = []; // session only: merged ranges fetched successfully since load (or since clearLoaded)
+  private loadedGen = 0; // bumped by clearLoaded; a sync started under an older generation does not merge its range
   onLoadedChange?: () => void; // set by the calendar view
-  private pending?: Range; // latest needed range not yet processed by the ensure loop
-  private ensuring = false;
+  private loadState: LoadState = { draining: false, stopped: false }; // stopped = unloaded
   private intervalId?: number;
   private startupTimer?: number;
 
@@ -106,6 +107,7 @@ export default class GcalEventsPlugin extends Plugin {
   }
 
   onunload() {
+    this.loadState.stopped = true; // no further gap or poll syncs
     window.clearTimeout(this.startupTimer); // registerInterval clears the interval itself
   }
 
@@ -118,41 +120,27 @@ export default class GcalEventsPlugin extends Plugin {
   }
 
   // Poll: re-sync every loaded range, one after another; one default-window sync if nothing is loaded yet.
-  // Stops at the first run that does not succeed (busy, missing config, error) so a broken login is not repeated.
+  // Stops at the first run that is not "ok" (busy, partial, missing config, error) so a broken login is not repeated.
   private async syncLoaded() {
     const ranges: (Range | undefined)[] = this.loaded.length ? [...this.loaded] : [undefined];
-    for (const range of ranges) if ((await this.sync({ silent: true, range })) !== "ok") return;
+    for (const range of ranges) if (this.loadState.stopped || (await this.sync({ silent: true, range })) !== "ok") return;
   }
 
-  // Fetches the parts of visible ± 14 days not loaded yet, one silent sync per gap. Fire-and-forget. Calls made while
-  // any sync runs only replace `pending` (latest wins); the loop, or the running sync's finally, picks it up.
+  // Fetches the parts of visible ± 14 days not loaded yet (see loader.ts). Fire-and-forget. While a sync runs only
+  // `pending` is replaced; the running sync's finally drains it.
   ensureLoaded(visible: Range) {
-    this.pending = withMargin(visible);
-    if (!this.syncing && !this.ensuring) void this.drainPending();
+    this.loadState.pending = withMargin(visible);
+    if (!this.syncing) void this.drainPending();
   }
 
-  private async drainPending() {
-    this.ensuring = true;
-    let requeued = false;
-    try {
-      while (this.pending) {
-        const needed = this.pending;
-        this.pending = undefined;
-        for (const gap of missingParts(this.loaded, needed)) {
-          if (this.pending) break; // a newer range arrived: drop the rest of this one
-          const res = await this.sync({ silent: true, range: gap });
-          if (res === "busy" && !requeued) {
-            // another sync slipped in: retry once, when its finally calls drainPending again
-            requeued = true;
-            this.pending ??= needed;
-            return;
-          }
-          if (res !== "ok") return void (this.pending = undefined); // failed gap: stop; the next ensureLoaded call retries
-        }
-      }
-    } finally {
-      this.ensuring = false;
-    }
+  private drainPending() {
+    return drain(this.loadState, () => this.loaded, (gap) => this.sync({ silent: true, range: gap }));
+  }
+
+  // Called when yamlPath or calendarIds change; the next navigation or poll fetches again.
+  clearLoaded() {
+    this.loaded = [];
+    this.loadedGen++;
   }
 
   async saveSettings() {
@@ -275,9 +263,9 @@ export default class GcalEventsPlugin extends Plugin {
   }
 
   // silent (startup, view, interval): no Notice for "already running", missing config, or a run that changed nothing. Errors still show.
-  // range: local dates to fetch and reconcile (default today-14d..today+15d). Resolves "ok" only when the store was
-  // written; only then is the range added to `loaded`.
-  async sync({ silent = false, range }: { silent?: boolean; range?: Range } = {}): Promise<"ok" | "busy" | undefined> {
+  // range: local dates to fetch and reconcile (default today-14d..today+15d). "ok" = written with every calendar fetched;
+  // only then is the range added to `loaded`. "partial" = written but a calendar failed (its Notice was shown).
+  async sync({ silent = false, range }: { silent?: boolean; range?: Range } = {}): Promise<SyncResult> {
     if (this.syncing) return silent ? "busy" : void new Notice("Calendar sync already running.");
     const s = this.settings;
     if (!s.gcloudPath || !s.quotaProject) return silent ? undefined : void new Notice("Set the gcloud path and quota project in the plugin settings.");
@@ -285,6 +273,7 @@ export default class GcalEventsPlugin extends Plugin {
     if (!path) return silent ? undefined : void new Notice(BAD_PATH);
     this.syncing = true;
     try {
+      const gen = this.loadedGen;
       const now = new Date();
       const today = ymd(now);
       const r = range ?? { from: addDays(today, -14), to: addDays(today, 15) };
@@ -311,14 +300,15 @@ export default class GcalEventsPlugin extends Plugin {
         if (!(e instanceof GcalError)) console.error(e); // internal/vault error; the token is not in scope here
         return void new Notice(`Calendar sync failed (see console); ${path} unchanged.`);
       }
-      this.loaded = mergeRanges([...this.loaded, r]);
+      const complete = fetched.every((f) => f.ok);
+      if (complete && gen === this.loadedGen) this.loaded = mergeRanges([...this.loaded, r]);
       await this.loadStore();
-      this.onLoadedChange?.();
+      if (complete) this.onLoadedChange?.();
       if (report && !(silent && !hasChanges(report))) new Notice(formatReport(report, (id) => this.title(id) ?? id));
-      return "ok";
+      return complete ? "ok" : "partial";
     } finally {
       this.syncing = false;
-      if (this.pending && !this.ensuring) void this.drainPending(); // ensureLoaded calls made while this sync ran
+      if (this.loadState.pending && !this.loadState.draining) void this.drainPending(); // ensureLoaded calls made while this sync ran
     }
   }
 

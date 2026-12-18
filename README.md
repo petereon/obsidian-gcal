@@ -47,8 +47,8 @@ Obsidian launched from the Dock (macOS) or a desktop launcher has a thin `PATH`,
 There is no fixed sync window. The plugin fetches by date range (local days, midnight to midnight) and remembers, for the current session only, which ranges it has fetched:
 
 - **Startup:** the current week (Monday to Sunday) ± 14 days.
-- **Calendar view:** when it shows a week or month, the visible days ± 14 days. Only the days not fetched yet are requested, one sync per gap, so stepping one week ahead fetches one more week. Requests made while a sync runs are merged: only the latest one is fetched. If a gap fails (a calendar that fails while others succeed does not count), the remaining gaps are not attempted until the view asks again.
-- **Interval:** every range fetched this session is fetched again, one after another, stopping at the first failure. Before anything is fetched, an interval run fetches today − 14 days to today + 15 days.
+- **Calendar view:** when it shows a week or month, the visible days ± 14 days. Only the days not fetched yet are requested, one sync per gap, so stepping one week ahead fetches one more week. Requests made while a sync runs are merged: only the latest one is fetched. If a gap fails, the remaining gaps are not attempted until the view asks again. A gap where one calendar failed is still written for the calendars that succeeded, but it is not counted as fetched, so the view requests it again on the next navigation.
+- **Interval:** every range fetched this session is fetched again, one after another, stopping at the first failure (a calendar failing counts). The cost of each tick grows with the number of separate ranges fetched this session (adjacent ranges merge into one). A broken login shows its notice once per tick. Before anything is fetched, an interval run fetches today − 14 days to today + 15 days.
 - **Sync now:** today − 14 days to today + 15 days.
 
 Changing **Events file** or **Calendars** forgets the fetched ranges; the next navigation or interval fetches again. Old `pastDays`/`futureDays` values in `data.json` are ignored.
