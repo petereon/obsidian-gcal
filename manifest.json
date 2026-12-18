@@ -1,0 +1,9 @@
+{
+  "id": "gcal-events",
+  "name": "Google Calendar Events",
+  "version": "0.1.0",
+  "minAppVersion": "1.4.0",
+  "description": "Sync Google Calendar events into a YAML file and link them from notes.",
+  "author": "petereon",
+  "isDesktopOnly": true
+}
