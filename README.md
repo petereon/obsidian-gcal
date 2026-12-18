@@ -1,0 +1,162 @@
+# Google Calendar Events for Obsidian
+
+Syncs Google Calendar into one YAML file in your vault, lets you cite an event from any note, and shows every note that cites a given event. Sync is read-only: nothing is ever written to Google.
+
+- Events live in `Calendar/events.yaml` (path configurable), one record per real-world event.
+- Notes reference events by a stable local ID (`evt-k3f9x2ab`), so a reference survives renames, reschedules and de-duplication.
+- Rescheduled events keep their history.
+- You can also create local-only events that never leave the vault.
+
+Desktop only (`isDesktopOnly: true`, Obsidian 1.4.0 or newer). Sync runs the `gcloud` command line tool to get an access token, which needs Node and a local process; that does not exist on mobile.
+
+## Install
+
+Copy `main.js`, `manifest.json` and `styles.css` from a release into `<vault>/.obsidian/plugins/gcal-events/` and enable the plugin. To build from source: `bun install && bun run build`.
+
+## One-time Google setup
+
+You need the [gcloud CLI](https://cloud.google.com/sdk/docs/install) and a Google Cloud project (any project you can use as a quota project, with the Google Calendar API enabled on it and the `serviceusage.services.use` permission for you). The plugin has no OAuth client of its own; it uses your gcloud Application Default Credentials.
+
+Run once in a terminal:
+
+```
+gcloud auth application-default login --scopes=https://www.googleapis.com/auth/calendar.readonly,https://www.googleapis.com/auth/cloud-platform
+```
+
+then
+
+```
+gcloud auth application-default set-quota-project <PROJECT>
+```
+
+Then, in the plugin settings, set **Quota project** to the same `<PROJECT>`.
+
+Obsidian launched from the Dock (macOS) or a desktop launcher has a thin `PATH`, so a bare `gcloud` is not found. The **gcloud path** setting must be an absolute path. Run `which gcloud` in a terminal and paste the result, or press **Detect**, which checks `/opt/homebrew/bin/gcloud`, `/usr/local/bin/gcloud`, `~/google-cloud-sdk/bin/gcloud` and `/opt/homebrew/share/google-cloud-sdk/bin/gcloud`.
+
+## Settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| gcloud path | auto-detected on first run, else empty | Absolute path to `gcloud`. |
+| Quota project | empty | Sent as `X-Goog-User-Project`. |
+| Events file | `Calendar/events.yaml` | Vault path of the YAML store. Created on first sync or first local event. |
+| Days back | `90` | Start of the sync window. |
+| Days ahead | `365` | End of the sync window. |
+| Sync interval (minutes) | `0` | `0` = off. Whole numbers only. Takes effect immediately, no reload. |
+| Sync on startup | on | Sync 5 seconds after Obsidian finishes loading. |
+| Calendars | `primary` | Comma-separated calendar IDs. **Load my calendars** lists your calendars with toggles. |
+
+Startup sync only runs when both **gcloud path** and **Quota project** are set. Startup and interval syncs are quiet: they show a notice only when something changed or something failed. A tick with missing settings, or one that overlaps a running sync, is skipped without a notice. Very small intervals are a bad idea: every run spawns `gcloud` for a fresh token and fetches every calendar in the window, so you will burn through Google API quota for no gain. Delays above about 24.8 days (35,791 minutes) are capped at that limit.
+
+## Commands
+
+Command palette names are prefixed with "Google Calendar Events:".
+
+| Command | What it does |
+|---|---|
+| Sync now | Runs a sync and shows the result as a notice. |
+| Open agenda | Opens the agenda view. The same view opens from the calendar icon in the left ribbon ("Open calendar agenda"). |
+| New local event | Form for a local-only event: title, all day, start, end, location, description. End defaults to 30 minutes after the start (timed) or the start day (all day). |
+| Insert event reference | Pick an event by name and insert `[event:: <id>]` at the cursor (replacing any selection). Every search word must appear in the title or location; nearest to today first, at most 50 shown. |
+| Add event to note properties | Pick an event and add its ID to the active note's `events` property (a list; duplicates are skipped). |
+
+### Agenda view
+
+Events grouped by day. Filters: calendar, local or remote, rescheduled, possible duplicates. Selecting an event shows its fields, reschedule history, **Open in Google Calendar**, **Copy ID**, and the notes that cite it. A note is flagged when the event was rescheduled after the note was last modified. The view is a list, not a month or week grid.
+
+## Referencing events
+
+- Inline: `[event:: evt-k3f9x2ab]`. Whitespace after `::` and before `]` is allowed. References inside fenced code blocks and inline code are ignored.
+- Properties: `event` or `events`, each a string or a list of IDs. No other property name is read.
+
+```yaml
+---
+events: [evt-k3f9x2ab, evt-q8m2c7de]
+---
+```
+
+An ID is `evt-` plus 8 characters from `a-z` and `2-7`. If two records are merged by de-duplication, the merged-away ID still resolves to the surviving record, so no reference breaks. The backlink index is built once when the workspace loads and then updated as notes change, are renamed or deleted.
+
+## Titles instead of IDs (chip rule)
+
+The plugin exposes `title(id)`, which returns the event title (or `(no title)`), or `undefined` for an unknown ID. It does not edit other plugins' settings. To render titles in place of IDs, add this rule by hand in the settings of the `obsidian-chip-annotations` plugin:
+
+- Regex: `\[event::\s*(evt-[a-z2-7]{8})\s*\]`
+- Transform: `(_, id) => app.plugins.plugins['gcal-events']?.title(id) ?? id`
+
+Known limits:
+
+- The chip plugin compiles transforms with `new Function("return " + …)`, so the transform runs in global scope and must be synchronous. That is why it reaches the plugin through `app.plugins.plugins`.
+- Chips can render before this plugin has loaded. After the store loads and after each sync, the plugin calls `workspace.updateOptions()` and re-renders open Reading-mode notes (`previewMode.rerender(true)`). Whether that refreshes chips reliably has **not been verified in Obsidian**. If titles do not appear, reload the note or restart Obsidian.
+- Property values are not text lines, so properties always show the raw ID.
+
+## The YAML store
+
+```yaml
+version: 1
+events:
+  - id: evt-k3f9x2ab
+    ids: []                  # merged-away IDs, still resolve
+    summary: Team sync       # event body: Google's Event resource, verbatim field names
+    start: { dateTime: "2026-12-21T10:00:00+01:00", timeZone: Europe/Bratislava }
+    end:   { dateTime: "2026-12-21T10:30:00+01:00", timeZone: Europe/Bratislava }
+    tags: []                 # yours, never overwritten by sync
+    notes: ""                # yours
+    reschedules: []          # appended by sync
+    remote:                  # null for local events
+      source: google_calendar
+      calendar_id: you@example.com
+      id: <google event id>
+      state: active          # active | cancelled | missing
+      ...
+  - id: evt-q8m2c7de         # local-only event
+    summary: Write chapter 3
+    start: { dateTime: "2026-12-22T14:00:00+01:00" }
+    end:   { dateTime: "2026-12-22T16:00:00+01:00" }
+    remote: null
+```
+
+- **Body.** The event is Google's Event resource with Google's own field names (`summary`, `start`, `end`, `attendees`, `reminders`, `conferenceData`, …). Anything Google adds later passes through. Server housekeeping moves into `remote`: `kind` (dropped), `id`, `etag`, `iCalUID`, `htmlLink`, `sequence`, `created`, `updated`, `recurringEventId`, `originalStartTime`.
+- **Envelope** (snake_case, owned by this plugin): `id`, `ids`, `tags`, `notes`, `reschedules`, `remote`.
+- **`remote` keys:** `source`, `calendar_id`, `id`, `ical_uid`, `etag`, `sequence`, `html_link`, `created`, `updated`, `recurring_event_id`, `original_start_time`, `access_role`, `calendar_time_zone`, `first_seen_at`, `synced_at`, `state`, `also_in`.
+- Records are sorted by start instant, then `id`. Only a comment block at the very top of the file survives a rewrite; comments elsewhere are lost.
+- Sync never deletes a record. A remote event that Google cancels gets `remote.state: cancelled`; one that disappears from Google inside the sync window gets `missing`, and goes back to `active` if it reappears. Cancelled events Google reports that the store has never seen are skipped.
+- A title is never lost: if Google sends a changed event with no `summary`, the existing one is kept. The display title is `summary`, else `(no title)`.
+
+### Remote events are overwritten
+
+When Google's `etag` for a remote event changes, the record is replaced from Google. **Only `id`, `ids`, `tags`, `notes`, `reschedules` and `remote.first_seen_at` survive** (plus `remote.also_in`, which sync itself maintains). Edits you make to other fields of a remote event are lost on the next change. Put your own data in `tags` and `notes`, or create a local event.
+
+## Rescheduling and de-duplication
+
+- **Reschedule detection.** On a changed etag, `start` and `end` are compared as instants (all-day events by date; all-day to timed counts as a change). If they differ, an entry `{at, from, to}` is appended to `reschedules`. A time zone label change alone is not a reschedule.
+- **Dedup key.** `iCalUID` plus the instant of `originalStartTime` for a recurring instance (empty otherwise). The same event on two calendars becomes one record: `remote` points at the preferred copy (calendar owner role, then your primary calendar, then first seen) and the others are listed in `remote.also_in`. Events without an `iCalUID` are only matched by calendar and Google ID.
+- **Possible duplicates.** Active events with the same summary and start instant but different dedup keys are never merged. They are counted in the sync notice and listed under the agenda's "Possible duplicates" filter. They are computed in memory, not stored.
+
+A sync notice reads like `+2 new, 1 rescheduled (Team sync), 0 cancelled, 0 missing, 1 possible duplicates`.
+
+## Local events
+
+A local event has `remote: null`, the same schema and the same `evt-` IDs. Sync never reads, changes or removes it, and nothing is ever sent to Google. Besides the form, you can write any Google Event field by hand in the YAML (attendees, reminders, and so on). Local events are marked "local" in the agenda.
+
+## Security and privacy
+
+- The plugin is read-only: scope `calendar.readonly`.
+- The access token is read for each sync by running `gcloud auth application-default print-access-token` (20 second timeout), held in one local variable, and sent only as the `Authorization` header to `www.googleapis.com`. It is never stored, logged, or put in an error message, a note or the YAML. When `gcloud` fails, its output is discarded rather than reported.
+- `events.yaml` holds your event details, including attendee emails and descriptions. Treat it like any other note if your vault is synced or shared.
+
+## Errors
+
+Sync problems appear as plain notices, for example: run the `login` command again (401); enable the Calendar API on the quota project (403); you lack `serviceusage.services.use` on the quota project (403); the quota project does not exist (400); calendar ID not found (404). A 429 or 5xx response is retried once. If the YAML file is not valid, sync aborts and leaves it unchanged. If one calendar fails, the others still sync, and a calendar that failed is not used to mark events `missing`.
+
+## Known limits
+
+- Windowed full fetch every time; no `syncToken` incremental sync. The etag check keeps rewrites cheap, not the requests.
+- Recurring events are stored as expanded instances inside the window; RRULE masters are not stored.
+- No write-back, invites or RSVP; one Google account (the one gcloud is logged into); no mobile.
+- Events moved between calendars are not tracked as such.
+- Chip re-rendering is unverified (see above), and properties never show titles.
+
+## If gcloud stops working
+
+If gcloud's built-in client ever loses Calendar scope, the fallback would be the calendar's secret iCal URL. It is **not implemented**; it has no etag, no incremental sync, thinner metadata, and an admin can disable it.
