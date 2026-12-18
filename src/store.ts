@@ -23,6 +23,10 @@ export function parseStore(text: string): Store {
     for (const k of ["ids", "tags", "reschedules"] as const) if (!Array.isArray(out[k])) out[k] = [];
     if (typeof out.notes !== "string") out.notes = "";
     if (out.remote === undefined) out.remote = null;
+    if (out.remote && typeof out.remote === "object" && !Array.isArray(out.remote)) {
+      if (!Array.isArray(out.remote.also_in)) out.remote.also_in = [];
+      if (typeof out.remote.first_seen_at !== "string") out.remote.first_seen_at = "";
+    }
     return out;
   });
   return { version: 1, events };

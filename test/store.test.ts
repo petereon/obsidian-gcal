@@ -125,5 +125,11 @@ events:
   const blank = { ids: [], tags: [], notes: "", reschedules: [], remote: null };
   expect(env(s.events[0])).toEqual(blank);
   expect(env(s.events[1])).toEqual(blank);
-  expect(env(s.events[2])).toEqual({ ids: ["evt-dddddddd"], tags: ["t"], notes: "hi", reschedules: [{ at: "2026-12-01T00:00:00Z" }] as any, remote: { calendar_id: "c1" } as any });
+  expect(env(s.events[2])).toEqual({ ids: ["evt-dddddddd"], tags: ["t"], notes: "hi", reschedules: [{ at: "2026-12-01T00:00:00Z" }] as any, remote: { calendar_id: "c1", also_in: [], first_seen_at: "" } as any });
+});
+
+test("hand-edited remote without also_in / first_seen_at gets safe defaults", () => {
+  const s = parseStore("version: 1\nevents:\n  - id: evt-aaaaaaaa\n    remote:\n      calendar_id: c1\n      id: g1\n      also_in: x\n");
+  expect(s.events[0]!.remote!.also_in).toEqual([]);
+  expect(s.events[0]!.remote!.first_seen_at).toBe("");
 });
