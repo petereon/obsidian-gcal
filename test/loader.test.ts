@@ -8,7 +8,7 @@ function harness() {
   const calls: Range[] = [];
   const waiting: ((r: SyncResult) => void)[] = [];
   let running = 0, maxRunning = 0;
-  const st: LoadState = { draining: false, stopped: false };
+  const st: LoadState = { draining: false, stopped: false, ready: true };
   const sync = (gap: Range) => {
     calls.push(gap); running++; maxRunning = Math.max(maxRunning, running);
     return new Promise<SyncResult>((res) => waiting.push((r) => {
@@ -110,4 +110,18 @@ test("stopped (unloaded) state does no work", async () => {
   h.st.pending = R("2026-12-01", "2026-12-08");
   await h.run();
   expect(h.calls).toEqual([]);
+});
+
+test("before ready (layout restore, store not loaded) requests are held, latest wins; drained once ready", async () => {
+  const h = harness();
+  h.st.ready = false;
+  h.st.pending = R("2026-12-01", "2026-12-08");
+  await h.run();
+  h.st.pending = R("2026-12-08", "2026-12-15");
+  await h.run();
+  expect(h.calls).toEqual([]);
+  expect(h.st.pending).toEqual(R("2026-12-08", "2026-12-15"));
+  h.st.ready = true;
+  const p = h.run(); await h.settle("ok"); await p;
+  expect(h.calls).toEqual([R("2026-12-08", "2026-12-15")]);
 });

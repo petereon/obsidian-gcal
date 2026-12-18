@@ -24,6 +24,8 @@ const takenIds = (events: EventRecord[]) => new Set(events.flatMap((r) => [r.id,
 
 const BAD_PATH = "Set a valid events file path (.yaml or .yml, relative to the vault) in settings.";
 
+const NOT_READY = "Google Calendar Events is still loading; try again in a moment.";
+
 const errText = (e: unknown, fallback: string) => (e instanceof GcalError ? e.message : fallback);
 
 export default class GcalEventsPlugin extends Plugin {
@@ -36,7 +38,7 @@ export default class GcalEventsPlugin extends Plugin {
   loaded: Range[] = []; // session only: merged ranges fetched successfully since load (or since clearLoaded)
   private loadedGen = 0; // bumped by clearLoaded; a sync started under an older generation does not merge its range
   onLoadedChange?: () => void; // set by the calendar view
-  private loadState: LoadState = { draining: false, stopped: false }; // stopped = unloaded
+  private loadState: LoadState = { draining: false, stopped: false, ready: false }; // stopped = unloaded; ready: see onLayoutReady
   private intervalId?: number;
   private startupTimer?: number;
 
@@ -99,14 +101,20 @@ export default class GcalEventsPlugin extends Plugin {
       if (f instanceof TFile && f.extension === "md") this.refs.removeNote(f.path);
       this.renderCalendars(); // task icons in the grid change with the ref index
     }));
-    this.app.workspace.onLayoutReady(() => {
+    // A calendar tab restored at startup asks for its range during layout restore, before the vault index is complete
+    // and before the events file is read: ensureFile could then create a fresh file over the real one. So no sync runs
+    // until the layout is ready and loadStore has run once; requests made before that only set loadState.pending.
+    this.app.workspace.onLayoutReady(async () => {
       void this.indexNotes();
-      void this.loadStore();
       this.registerEvent(this.app.vault.on("modify", (f) => { if (f.path === this.yamlPath()) void this.loadStore(); }));
+      await this.loadStore().catch((e) => console.error("gcal-events: could not read the events file", e));
+      if (this.loadState.stopped) return;
+      this.loadState.ready = true;
       const s = this.settings;
-      if (s.syncOnStartup && s.gcloudPath && s.quotaProject) {
-        this.startupTimer = window.setTimeout(() => this.ensureLoaded(weekRange(ymd(new Date()))), 5000);
-      }
+      // Sync on startup off (or not configured): a held view request is dropped too; the next navigation or poll fetches.
+      if (!(s.syncOnStartup && s.gcloudPath && s.quotaProject)) return void (this.loadState.pending = undefined);
+      void this.drainPending(); // a restored calendar's visible range ± 14 days, if one asked
+      this.startupTimer = window.setTimeout(() => this.ensureLoaded(weekRange(ymd(new Date()))), 5000);
     });
   }
 
@@ -274,6 +282,7 @@ export default class GcalEventsPlugin extends Plugin {
   // range: local dates to fetch and reconcile (default today-14d..today+15d). "ok" = written with every calendar fetched;
   // only then is the range added to `loaded`. "partial" = written but a calendar failed (its Notice was shown).
   async sync({ silent = false, range }: { silent?: boolean; range?: Range } = {}): Promise<SyncResult> {
+    if (!this.loadState.ready) return silent ? undefined : void new Notice(NOT_READY); // see onLayoutReady
     if (this.syncing) return silent ? "busy" : void new Notice("Calendar sync already running.");
     const s = this.settings;
     if (!s.gcloudPath || !s.quotaProject) return silent ? undefined : void new Notice("Set the gcloud path and quota project in the plugin settings.");
@@ -323,6 +332,7 @@ export default class GcalEventsPlugin extends Plugin {
   // Creates the file on first use. If it is gone while remote records are in memory (moved or deleted outside a
   // rename we saw), creating a fresh one would fork the store and orphan every note reference: refuse instead.
   private async ensureFile(path: string): Promise<TFile | undefined> {
+    if (!this.loadState.ready) return void new Notice(NOT_READY); // store not read yet: an absent file proves nothing
     const f = this.app.vault.getAbstractFileByPath(path);
     if (f instanceof TFile) return f;
     if (this.store.events.some((r) => r.remote)) {
