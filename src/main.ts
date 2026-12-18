@@ -1,4 +1,4 @@
-import { type Editor, MarkdownView, normalizePath, Notice, Plugin, requestUrl, TFile } from "obsidian";
+import { debounce, type Editor, MarkdownView, normalizePath, Notice, Plugin, requestUrl, TFile } from "obsidian";
 import { authHeaders, type FetchJson, GcalError, getToken, listCalendars } from "./gcal";
 import { CALENDAR_VIEW, CalendarView } from "./calendar";
 import { EventSuggestModal, LocalEventModal } from "./modals";
@@ -84,7 +84,7 @@ export default class GcalEventsPlugin extends Plugin {
       if (file.extension !== "md") return;
       const fm = frontmatterRefs(cache.frontmatter);
       this.refs.setNote(file.path, [...new Set([...fm, ...parseInlineRefs(data)])], parseTaskRefs(data, fm));
-      this.renderCalendars(); // task icons in the grid change with the ref index
+      this.renderCalendarsSoon(); // task icons change with the ref index; a bulk external change redraws once
     }));
     this.registerEvent(this.app.vault.on("rename", (f, oldPath) => {
       // Follow the events file (or a parent folder) when it is moved, so the next sync does not create a fresh, forked store.
@@ -105,7 +105,8 @@ export default class GcalEventsPlugin extends Plugin {
     // and before the events file is read: ensureFile could then create a fresh file over the real one. So no sync runs
     // until the layout is ready and loadStore has run once; requests made before that only set loadState.pending.
     this.app.workspace.onLayoutReady(async () => {
-      void this.indexNotes();
+      // a calendar restored at startup has no task icons until the first index pass is done
+      void this.indexNotes().then(this.renderCalendars, (e) => console.error("gcal-events: note indexing failed", e));
       this.registerEvent(this.app.vault.on("modify", (f) => { if (f.path === this.yamlPath()) void this.loadStore(); }));
       await this.loadStore().catch((e) => console.error("gcal-events: could not read the events file", e));
       if (this.loadState.stopped) return;
@@ -198,6 +199,7 @@ export default class GcalEventsPlugin extends Plugin {
 
   // Grid and detail read the store and ref index fresh, so every change to either redraws open calendar views.
   renderCalendars = () => this.calendars().forEach((v) => v.render());
+  private renderCalendarsSoon = debounce(this.renderCalendars, 200, true);
 
   async openCalendar() {
     const ws = this.app.workspace;

@@ -201,7 +201,7 @@
 .gcal-cal .gcal-chip .gcal-ev-time { flex: none; }
 .gcal-cal .gcal-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--gcal-c); }
 /* tinted, not solid: --text-on-accent on a palette colour is unreadable for yellow/cyan/green */
-.gcal-cal .gcal-chip-allday { background: color-mix(in srgb, var(--gcal-c) 45%, var(--background-primary)); border-left: 3px solid var(--gcal-c); color: var(--text-normal); }
+.gcal-cal .gcal-chip-allday { background: color-mix(in srgb, var(--gcal-c) 30%, var(--background-primary)); border-left: 3px solid var(--gcal-c); color: var(--text-normal); }
 .gcal-cal .gcal-chip-allday .gcal-ev-title { flex: 1 1 auto; }
 /* keep the task icon's muted/green meaning readable on a tinted bar of the same hue (green local events) */
 .gcal-cal .gcal-chip-allday .gcal-task-icon { padding: 1px; border-radius: 50%; background: var(--background-primary); }

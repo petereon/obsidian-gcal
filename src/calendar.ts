@@ -3,7 +3,7 @@ import { hm, isPast, keepAttr, type Mode, nowLine, scrollMinute, shiftAnchor, ST
 import { descriptionKind, person, textToLines, whenText } from "./format";
 import { calendarColor, monthCells, occurrences, packDay, weekAllDay } from "./layout";
 import type GcalEventsPlugin from "./main";
-import { addDays, monthGrid, parseYmd, weekRange, ymd } from "./range";
+import { addDays, missingParts, monthGrid, parseYmd, weekRange, ymd } from "./range";
 import { displayTitle, type EventRecord, type GTime } from "./schema";
 
 export const CALENDAR_VIEW = "gcal-events-calendar";
@@ -39,7 +39,8 @@ export class CalendarView extends ItemView {
   private mode: Mode = "week";
   private anchor = ymd(new Date());
   private selected?: string;
-  private scrollPending = true; // scroll the week grid to its first event on the next render that has a layout
+  private scrollPending = true; // scroll the week grid to its first event (07:00 if none) once the week's events are in
+  private autoTop = 0; // scrollTop applyScroll last set; any other scroll position of the grid is the user's
   private navigated = true; // mode/anchor changed since the last render: grid scrollers start fresh
   private today = "";
   private icons = new Map<string, TaskState>(); // per render: task-icon state by record id
@@ -159,21 +160,16 @@ export class CalendarView extends ItemView {
     if (focusKey) Array.from(body.querySelectorAll<HTMLElement>("[data-gcal-key]")).find((e) => e.dataset.gcalKey === focusKey)?.focus();
   }
 
-  /** Detail-panel-only redraw (also used when the selection changes). */
-  refreshDetail() {
-    if (!this.detailEl) return;
-    const top = this.detailEl.scrollTop;
-    this.renderDetail();
-    this.detailEl.scrollTop = top;
-  }
-
   private applyScroll() {
     if (this.mode !== "week") return void (this.scrollPending = false);
     const grid = this.gridEl, scroll = this.scrollEl;
     if (!grid || !scroll || !grid.offsetHeight) return; // hidden view: retry on resize / next render
-    const occs = occurrences(this.plugin.events(), weekRange(this.anchor));
+    const week = weekRange(this.anchor);
+    const occs = occurrences(this.plugin.events(), week);
     scroll.scrollTop = Math.max(0, (scrollMinute(occs) - 30) / 1440) * grid.offsetHeight;
-    this.scrollPending = false;
+    this.autoTop = scroll.scrollTop;
+    // nothing to show yet and the week not fetched: stay pending, the render after the sync (onLoadedChange) re-targets
+    if (occs.length || !missingParts(this.plugin.loaded, week).length) this.scrollPending = false;
   }
 
   private placeNow() {
@@ -252,7 +248,9 @@ export class CalendarView extends ItemView {
     }
 
     this.scrollEl = wrap.createDiv({ cls: "gcal-week-scroll", attr: { "data-gcal-scroll": "week-grid" } });
-    const grid = (this.gridEl = this.scrollEl.createDiv("gcal-week-grid"));
+    const sc = this.scrollEl;
+    sc.addEventListener("scroll", () => { if (Math.abs(sc.scrollTop - this.autoTop) > 2) this.scrollPending = false; }); // user scrolled: keep their place
+    const grid = (this.gridEl = sc.createDiv("gcal-week-grid"));
     const hours = grid.createDiv({ cls: "gcal-gutter gcal-week-hours", attr: { "aria-hidden": "true" } });
     for (let h = 1; h < 24; h++) hours.createDiv({ cls: "gcal-hour", text: hm(h * 60) }).style.top = pct(h / 24);
     for (const d of days) {
