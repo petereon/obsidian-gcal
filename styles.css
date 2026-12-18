@@ -1,0 +1,20 @@
+.gcal-agenda { display: flex; flex-direction: column; gap: var(--size-4-2); }
+.gcal-agenda-filters { display: flex; flex-wrap: wrap; gap: var(--size-4-2); align-items: center; }
+.gcal-agenda-list { flex: 1 1 auto; overflow-y: auto; min-height: 8em; }
+.gcal-agenda-day { font-weight: var(--font-semibold); margin-top: var(--size-4-3); border-bottom: 1px solid var(--background-modifier-border); }
+.gcal-agenda-item { display: flex; gap: var(--size-4-2); align-items: baseline; padding: 2px var(--size-4-1); cursor: pointer; border-radius: var(--radius-s); }
+.gcal-agenda-item:hover { background: var(--background-modifier-hover); }
+.gcal-agenda-item.is-selected { background: var(--background-modifier-active-hover); }
+.gcal-agenda-time { color: var(--text-muted); min-width: 4.5em; font-variant-numeric: tabular-nums; }
+.gcal-agenda-title { flex: 1; }
+.gcal-agenda-detail { border-top: 1px solid var(--background-modifier-border); padding-top: var(--size-4-2); }
+.gcal-agenda-empty { color: var(--text-faint); }
+.gcal-detail-head { display: flex; gap: var(--size-4-2); align-items: baseline; flex-wrap: wrap; }
+.gcal-detail-fields dt { color: var(--text-muted); font-size: var(--font-smallest); }
+.gcal-detail-fields dd { margin: 0 0 var(--size-4-1) 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.gcal-detail-actions { display: flex; gap: var(--size-4-2); margin: var(--size-4-2) 0; }
+.gcal-marker { font-size: var(--font-smallest); padding: 0 var(--size-4-1); border-radius: var(--radius-s); background: var(--background-modifier-border); color: var(--text-muted); margin-left: var(--size-4-1); }
+.gcal-marker-cancelled, .gcal-marker-missing { color: var(--text-error); }
+.gcal-marker-rescheduled { color: var(--text-warning); }
+.gcal-marker-local { color: var(--text-accent); }
+.gcal-form-error { color: var(--text-error); min-height: 1.2em; }

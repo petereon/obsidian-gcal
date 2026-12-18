@@ -1,11 +1,12 @@
 import { type Editor, MarkdownView, normalizePath, Notice, Plugin, requestUrl, TFile } from "obsidian";
 import { authHeaders, type FetchJson, GcalError, getToken, listCalendars } from "./gcal";
-import { EventSuggestModal } from "./modals";
+import { AGENDA_VIEW, AgendaView } from "./agenda";
+import { EventSuggestModal, LocalEventModal } from "./modals";
 import { frontmatterRefs, parseInlineRefs, RefIndex } from "./refs";
 import type { Report } from "./reconcile";
-import type { EventRecord, Store } from "./schema";
+import { displayTitle, type EventRecord, newId, type Store } from "./schema";
 import { defaultSettings, GcalSettingTab, type Settings } from "./settings";
-import { parseStore, StoreError } from "./store";
+import { parseStore, serializeStore, StoreError } from "./store";
 import { fetchAll, formatReport, syncText, titleIndex, windowFor } from "./sync";
 
 // requestUrl with throw:false; a non-JSON body becomes json: undefined. Headers never reach an error message.
@@ -15,6 +16,9 @@ const fetchJson: FetchJson = async (url, headers) => {
   try { json = res.json; } catch { json = undefined; }
   return { status: res.status, json };
 };
+
+// Every record id and merged id; `ids` may be non-array in hand-edited YAML.
+const takenIds = (events: EventRecord[]) => new Set(events.flatMap((r) => [r.id, ...(Array.isArray(r.ids) ? r.ids : [])]));
 
 const errText = (e: unknown, fallback: string) => (e instanceof GcalError ? e.message : fallback);
 
@@ -30,6 +34,14 @@ export default class GcalEventsPlugin extends Plugin {
     this.settings = { ...defaultSettings(), ...(await this.loadData()) };
     this.addSettingTab(new GcalSettingTab(this.app, this));
     this.addCommand({ id: "sync-now", name: "Sync now", callback: () => this.sync() });
+    this.registerView(AGENDA_VIEW, (leaf) => new AgendaView(leaf, this));
+    this.addRibbonIcon("calendar", "Open calendar agenda", () => void this.openAgenda());
+    this.addCommand({ id: "open-agenda", name: "Open agenda", callback: () => void this.openAgenda() });
+    this.addCommand({
+      id: "new-local-event",
+      name: "New local event",
+      callback: () => new LocalEventModal(this.app, () => takenIds(this.store.events), (r) => this.addLocalEvent(r)).open(),
+    });
     this.addCommand({
       id: "insert-ref",
       name: "Insert event reference",
@@ -53,13 +65,17 @@ export default class GcalEventsPlugin extends Plugin {
       },
     });
     this.registerEvent(this.app.metadataCache.on("changed", (file, data, cache) => {
-      if (file.extension === "md") this.refs.setNote(file.path, [...new Set([...frontmatterRefs(cache.frontmatter), ...parseInlineRefs(data)])]);
+      if (file.extension !== "md") return;
+      this.refs.setNote(file.path, [...new Set([...frontmatterRefs(cache.frontmatter), ...parseInlineRefs(data)])]);
+      this.agendas().forEach((v) => v.refreshDetail());
     }));
     this.registerEvent(this.app.vault.on("rename", (f, oldPath) => {
       if (f instanceof TFile && f.extension === "md") this.refs.renameNote(oldPath, f.path);
+      this.agendas().forEach((v) => v.refreshDetail());
     }));
     this.registerEvent(this.app.vault.on("delete", (f) => {
       if (f instanceof TFile && f.extension === "md") this.refs.removeNote(f.path);
+      this.agendas().forEach((v) => v.refreshDetail());
     }));
     this.app.workspace.onLayoutReady(() => {
       void this.indexNotes();
@@ -94,10 +110,59 @@ export default class GcalEventsPlugin extends Plugin {
       this.canonical = new Map(this.store.events.flatMap((r) => [r.id, ...(Array.isArray(r.ids) ? r.ids : [])].map((id): [string, string] => [id, r.id])));
       this.refs.refresh();
       this.refreshChips();
+      this.agendas().forEach((v) => v.render());
     } catch (e) {
       if (!(e instanceof StoreError)) throw e;
       new Notice(`Could not read ${f.path}: ${e.message}`);
     }
+  }
+
+  private agendas(): AgendaView[] {
+    return this.app.workspace.getLeavesOfType(AGENDA_VIEW).map((l) => l.view).filter((v): v is AgendaView => v instanceof AgendaView);
+  }
+
+  async openAgenda() {
+    const ws = this.app.workspace;
+    let leaf = ws.getLeavesOfType(AGENDA_VIEW)[0];
+    if (!leaf) {
+      leaf = ws.getLeaf("tab");
+      await leaf.setViewState({ type: AGENDA_VIEW, active: true });
+    }
+    await ws.revealLeaf(leaf);
+  }
+
+  async addLocalEvent(r: EventRecord): Promise<boolean> {
+    const ok = await this.editStore("New local event", (s) => {
+      const taken = takenIds(s.events); // fresh from disk, not the in-memory copy the modal saw
+      if (taken.has(r.id)) r.id = newId(taken);
+      s.events.push(r);
+    });
+    if (ok) new Notice(`Created local event ${displayTitle(r)} (${r.id})`);
+    return ok;
+  }
+
+  // Read-modify-write of the YAML inside vault.process: re-parses the current text so a manual edit made
+  // meanwhile is kept. On StoreError, or an unparsable date in any record, nothing is written.
+  private async editStore(what: string, mutate: (s: Store) => void): Promise<boolean> {
+    const path = this.yamlPath();
+    try {
+      await this.app.vault.process(await this.ensureFile(path), (text) => {
+        const store = parseStore(text);
+        mutate(store);
+        try {
+          return serializeStore(store, text);
+        } catch (e) {
+          if (e instanceof RangeError) throw new StoreError("An event has an invalid date/time (start or end)");
+          throw e;
+        }
+      });
+    } catch (e) {
+      if (e instanceof StoreError) new Notice(`${what} aborted; ${path} left unchanged: ${e.message}`);
+      else { console.error(e); new Notice(`${what}: could not write ${path}.`); }
+      return false;
+    }
+    await this.loadStore();
+    return true;
   }
 
   // Initial backlink pass; metadataCache "changed" keeps it current afterwards.
