@@ -1,0 +1,51 @@
+[
+  {
+    "error": {
+      "code": 401,
+      "message": "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential.",
+      "errors": [{ "message": "Invalid Credentials", "domain": "global", "reason": "authError", "location": "Authorization", "locationType": "header" }],
+      "status": "UNAUTHENTICATED"
+    }
+  },
+  {
+    "error": {
+      "code": 401,
+      "message": "Login Required.",
+      "errors": [{ "message": "Login Required.", "domain": "global", "reason": "required", "location": "Authorization", "locationType": "header" }],
+      "status": "UNAUTHENTICATED",
+      "details": [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "CREDENTIALS_MISSING", "domain": "googleapis.com", "metadata": { "method": "calendar.v3.Events.List", "service": "calendar-json.googleapis.com" } }]
+    }
+  },
+  {
+    "error": {
+      "code": 403,
+      "message": "Google Calendar API has not been used in project 123456789012 before or it is disabled.",
+      "errors": [{ "message": "Google Calendar API has not been used in project 123456789012 before or it is disabled.", "domain": "usageLimits", "reason": "accessNotConfigured", "extendedHelp": "https://console.developers.google.com" }],
+      "status": "PERMISSION_DENIED",
+      "details": [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "SERVICE_DISABLED", "domain": "googleapis.com", "metadata": { "consumer": "projects/123456789012", "service": "calendar-json.googleapis.com" } }]
+    }
+  },
+  {
+    "error": {
+      "code": 403,
+      "message": "Caller does not have required permission to use project example-project. Grant the caller the roles/serviceusage.serviceUsageConsumer role.",
+      "errors": [{ "message": "Caller does not have required permission to use project example-project.", "domain": "global", "reason": "forbidden" }],
+      "status": "PERMISSION_DENIED"
+    }
+  },
+  {
+    "error": {
+      "code": 400,
+      "message": "Project 'projects/no-such-project' not found or deleted.",
+      "status": "INVALID_ARGUMENT",
+      "details": [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "USER_PROJECT_DENIED", "domain": "googleapis.com", "metadata": { "consumer": "projects/no-such-project", "service": "calendar-json.googleapis.com" } }]
+    }
+  },
+  {
+    "error": {
+      "code": 404,
+      "message": "Not Found",
+      "errors": [{ "message": "Not Found", "domain": "global", "reason": "notFound" }]
+    }
+  }
+]
