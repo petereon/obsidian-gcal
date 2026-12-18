@@ -1,11 +1,11 @@
 import { fetchCalendar, GcalError, listCalendars, type FetchJson } from "./gcal";
 import { reconcile, type FetchedCalendar, type Report } from "./reconcile";
 import { displayTitle, type Store } from "./schema";
+import { rangeInstants, type Range } from "./range";
 import { parseStore, serializeStore, StoreError } from "./store";
 
 type Opts = { now: string; windowStart: string; windowEnd: string };
 type Sleep = (ms: number) => Promise<void>;
-const DAY = 86_400_000;
 
 export function syncText(oldText: string, fetched: FetchedCalendar[], opts: Opts): { text: string; report: Report } {
   const store = parseStore(oldText);
@@ -32,10 +32,8 @@ export const hasChanges = (r: Report) => !!(r.added.length || r.rescheduled.leng
 export const intervalMs = (minutes: number) =>
   Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes * 60_000, 2_147_483_647) : 0;
 
-export const windowFor = (now: Date, pastDays: number, futureDays: number) => ({
-  timeMin: new Date(now.getTime() - pastDays * DAY).toISOString(),
-  timeMax: new Date(now.getTime() + futureDays * DAY).toISOString(),
-});
+// Fetch and reconcile window of one range: local midnight of `from` to local midnight of the exclusive `to`.
+export const windowForRange = (r: Range): { timeMin: string; timeMax: string } => rangeInstants(r);
 
 // id (and every merged id) → display title. `ids` may be non-array in hand-edited YAML.
 export function titleIndex(store: Store): Map<string, string> {

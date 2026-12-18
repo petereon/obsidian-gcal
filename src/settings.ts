@@ -7,8 +7,6 @@ export interface Settings {
   gcloudPath: string;
   quotaProject: string;
   calendarIds: string[];
-  pastDays: number;
-  futureDays: number;
   yamlPath: string;
   syncOnStartup: boolean;
   syncIntervalMinutes: number;
@@ -18,11 +16,9 @@ export const defaultSettings = (): Settings => ({
   gcloudPath: detectGcloud() ?? "",
   quotaProject: "",
   calendarIds: ["primary"],
-  pastDays: 90,
-  futureDays: 365,
   yamlPath: "Calendar/events.yaml",
   syncOnStartup: true,
-  syncIntervalMinutes: 0,
+  syncIntervalMinutes: 5,
 });
 
 const SETUP = [
@@ -64,31 +60,25 @@ export class GcalSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName("Events file")
       .setDesc("Vault-relative path ending in .yaml or .yml (no leading /, no .. or empty segments). Invalid paths are never written.")
       .addText((t) => t.setValue(s.yamlPath).onChange(async (v) => {
-        s.yamlPath = v.trim(); await save();
+        s.yamlPath = v.trim(); this.plugin.loaded = []; await save();
         if (validYamlPath(s.yamlPath)) void this.plugin.loadStore();
       }));
 
-    const num = (name: string, key: "pastDays" | "futureDays" | "syncIntervalMinutes", desc: string) =>
-      new Setting(containerEl).setName(name).setDesc(desc).addText((t) => {
+    new Setting(containerEl).setName("Sync interval (minutes)").setDesc("Re-fetches every range loaded this session. 0 = off.")
+      .addText((t) => {
         t.inputEl.type = "number";
-        t.setValue(String(s[key])).onChange(async (v) => {
+        t.setValue(String(s.syncIntervalMinutes)).onChange(async (v) => {
           const n = Number(v);
-          if (Number.isInteger(n) && n >= 0) {
-            s[key] = n; await save();
-            if (key === "syncIntervalMinutes") this.plugin.scheduleSync();
-          }
+          if (Number.isInteger(n) && n >= 0) { s.syncIntervalMinutes = n; await save(); this.plugin.scheduleSync(); }
         });
       });
-    num("Days back", "pastDays", "Start of the sync window.");
-    num("Days ahead", "futureDays", "End of the sync window.");
-    num("Sync interval (minutes)", "syncIntervalMinutes", "0 = off.");
 
     new Setting(containerEl).setName("Sync on startup")
       .addToggle((t) => t.setValue(s.syncOnStartup).onChange(async (v) => { s.syncOnStartup = v; await save(); }));
 
     new Setting(containerEl).setName("Calendars").setDesc("Comma-separated calendar IDs; \"primary\" is your main calendar.")
       .addText((t) => t.setValue(s.calendarIds.join(", ")).onChange(async (v) => {
-        s.calendarIds = v.split(",").map((x) => x.trim()).filter(Boolean); await save();
+        s.calendarIds = v.split(",").map((x) => x.trim()).filter(Boolean); this.plugin.loaded = []; await save();
       }))
       .addButton((b) => b.setButtonText("Load my calendars").onClick(async () => {
         try {
@@ -105,6 +95,7 @@ export class GcalSettingTab extends PluginSettingTab {
         .addToggle((t) => t.setValue(on()).onChange(async (v) => {
           s.calendarIds = s.calendarIds.filter((id) => id !== c.id && !(c.primary && id === "primary"));
           if (v) s.calendarIds.push(c.id);
+          this.plugin.loaded = [];
           await save();
           this.display();
         }));

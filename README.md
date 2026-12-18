@@ -40,13 +40,20 @@ Obsidian launched from the Dock (macOS) or a desktop launcher has a thin `PATH`,
 | gcloud path | auto-detected on first run, else empty | Absolute path to `gcloud`. |
 | Quota project | empty | Sent as `X-Goog-User-Project`. |
 | Events file | `Calendar/events.yaml` | Vault-relative path of the YAML store, ending in `.yaml` or `.yml` (no leading `/`, no `..`). Created on first sync or first local event. Moving or renaming it inside Obsidian updates this setting; if it disappears otherwise, sync stops and asks you to fix the path instead of starting a new file. |
-| Days back | `90` | Start of the sync window. |
-| Days ahead | `365` | End of the sync window. |
-| Sync interval (minutes) | `0` | `0` = off. Whole numbers only. Takes effect immediately, no reload. |
-| Sync on startup | on | Sync 5 seconds after Obsidian finishes loading. |
+| Sync interval (minutes) | `5` | Re-fetches every date range loaded this session. `0` = off. Whole numbers only. Takes effect immediately, no reload. |
+| Sync on startup | on | 5 seconds after Obsidian finishes loading, fetch the current week ± 2 weeks. |
 | Calendars | `primary` | Comma-separated calendar IDs. **Load my calendars** lists your calendars with toggles. |
 
-Startup sync only runs when both **gcloud path** and **Quota project** are set. Startup and interval syncs are quiet: they show a notice only when something changed or something failed. A tick with missing settings, or one that overlaps a running sync, is skipped without a notice. Very small intervals are a bad idea: every run spawns `gcloud` for a fresh token and fetches every calendar in the window, so you will burn through Google API quota for no gain. Delays above about 24.8 days (35,791 minutes) are capped at that limit.
+There is no fixed sync window. The plugin fetches by date range (local days, midnight to midnight) and remembers, for the current session only, which ranges it has fetched:
+
+- **Startup:** the current week (Monday to Sunday) ± 14 days.
+- **Calendar view:** when it shows a week or month, the visible days ± 14 days. Only the days not fetched yet are requested, one sync per gap, so stepping one week ahead fetches one more week. Requests made while a sync runs are merged: only the latest one is fetched. If a gap fails (a calendar that fails while others succeed does not count), the remaining gaps are not attempted until the view asks again.
+- **Interval:** every range fetched this session is fetched again, one after another, stopping at the first failure. Before anything is fetched, an interval run fetches today − 14 days to today + 15 days.
+- **Sync now:** today − 14 days to today + 15 days.
+
+Changing **Events file** or **Calendars** forgets the fetched ranges; the next navigation or interval fetches again. Old `pastDays`/`futureDays` values in `data.json` are ignored.
+
+Startup sync only runs when both **gcloud path** and **Quota project** are set. Startup, view and interval syncs are quiet: they show a notice only when something changed or something failed. A tick with missing settings, or one that overlaps a running sync, is skipped without a notice. Very small intervals are a bad idea: every run spawns `gcloud` for a fresh token and fetches every calendar for every loaded range, so you will burn through Google API quota for no gain. Delays above about 24.8 days (35,791 minutes) are capped at that limit.
 
 ## Commands
 
@@ -54,7 +61,7 @@ Command palette names are prefixed with "Google Calendar Events:".
 
 | Command | What it does |
 |---|---|
-| Sync now | Runs a sync and shows the result as a notice. |
+| Sync now | Syncs today − 14 days to today + 15 days and shows the result as a notice. |
 | Open agenda | Opens the agenda view. The same view opens from the calendar icon in the left ribbon ("Open calendar agenda"). |
 | New local event | Form for a local-only event: title, all day, start, end, location, description. End defaults to 30 minutes after the start (timed) or the start day (all day). |
 | Insert event reference | Pick an event by name and insert `[event:: <id>]` at the cursor (replacing any selection). Every search word must appear in the title or location; nearest to today first, at most 50 shown. |
@@ -120,7 +127,7 @@ events:
 - **Envelope** (snake_case, owned by this plugin): `id`, `ids`, `tags`, `notes`, `reschedules`, `remote`.
 - **`remote` keys:** `source`, `calendar_id`, `id`, `ical_uid`, `etag`, `sequence`, `html_link`, `created`, `updated`, `recurring_event_id`, `original_start_time`, `access_role`, `calendar_time_zone`, `first_seen_at`, `synced_at`, `state`, `also_in`.
 - Records are sorted by start instant, then `id`. Only a comment block at the very top of the file survives a rewrite; comments elsewhere are lost.
-- Sync never deletes a record. A remote event that Google cancels gets `remote.state: cancelled`; one that disappears from Google inside the sync window gets `missing`, and goes back to `active` if it reappears. Cancelled events Google reports that the store has never seen are skipped.
+- Sync never deletes a record. A remote event that Google cancels gets `remote.state: cancelled`; one that disappears from Google inside the date range being synced gets `missing`, and goes back to `active` if it reappears. Cancelled events Google reports that the store has never seen are skipped.
 - A title is never lost: if Google sends a changed event with no `summary`, the existing one is kept. The display title is `summary`, else `(no title)`.
 
 ### Remote events are overwritten
@@ -151,8 +158,9 @@ Sync problems appear as plain notices, for example: run the `login` command agai
 
 ## Known limits
 
-- Windowed full fetch every time; no `syncToken` incremental sync. The etag check keeps rewrites cheap, not the requests.
-- Recurring events are stored as expanded instances inside the window; RRULE masters are not stored.
+- Full fetch of each date range every time; no `syncToken` incremental sync. The etag check keeps rewrites cheap, not the requests.
+- Fetched ranges are not remembered across restarts; events outside the ranges fetched this session stay in the YAML as they were.
+- Recurring events are stored as expanded instances inside the fetched ranges; RRULE masters are not stored.
 - No write-back, invites or RSVP; one Google account (the one gcloud is logged into); no mobile.
 - Events moved between calendars are not tracked as such.
 - Chip re-rendering is unverified (see above), and properties never show titles.

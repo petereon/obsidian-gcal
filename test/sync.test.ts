@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fetchAll, formatReport, hasChanges, intervalMs, syncText, titleIndex, validYamlPath, windowFor } from "../src/sync";
+import { fetchAll, formatReport, hasChanges, intervalMs, syncText, titleIndex, validYamlPath, windowForRange } from "../src/sync";
 import { parseStore, serializeStore, StoreError } from "../src/store";
 import { GcalError, type FetchJson } from "../src/gcal";
 import type { EventRecord } from "../src/schema";
@@ -52,10 +52,10 @@ test("formatReport lists every rescheduled title and possible duplicates", () =>
   expect(formatReport(r, (id) => id.toUpperCase())).toBe("+0 new, 2 rescheduled (A, B), 1 cancelled, 0 missing, 1 possible duplicates");
 });
 
-test("windowFor: now ± days as RFC3339 UTC", () => {
-  expect(windowFor(new Date("2026-12-18T12:00:00Z"), 90, 365)).toEqual({
-    timeMin: "2026-09-19T12:00:00.000Z",
-    timeMax: "2027-12-18T12:00:00.000Z",
+test("windowForRange: local-midnight instants of from and (exclusive) to", () => {
+  expect(windowForRange({ from: "2026-12-14", to: "2026-12-21" })).toEqual({
+    timeMin: new Date(2026, 11, 14).toISOString(),
+    timeMax: new Date(2026, 11, 21).toISOString(),
   });
 });
 
