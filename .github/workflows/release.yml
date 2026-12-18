@@ -13,6 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+      - run: test "$GITHUB_REF_NAME" = "$(jq -r .version manifest.json)" # tag must equal manifest version
       - run: bun install --frozen-lockfile
       - run: bun test
       - run: bun run build

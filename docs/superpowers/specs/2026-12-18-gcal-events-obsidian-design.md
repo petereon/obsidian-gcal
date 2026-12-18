@@ -112,7 +112,7 @@ events:
 
 Housekeeping list (moves to `remote`): `kind` (dropped), `id`, `etag`, `iCalUID`, `htmlLink`, `sequence`, `created`, `updated`, `recurringEventId`, `originalStartTime`, plus calendar-level `accessRole` and `calendar_id`.
 
-Remote records are overwritten from Google on every changed sync (Google is truth). Only `id`, `ids`, `tags`, `notes`, `reschedules`, `remote.first_seen_at` survive. Edits to body fields of a remote event are lost; to customise, use `tags`/`notes` or create a local event.
+Remote records are overwritten from Google on every changed sync (Google is truth). Only `id`, `ids`, `tags`, `notes`, `reschedules`, `remote.first_seen_at`, `remote.also_in` survive. Edits to body fields of a remote event are lost; to customise, use `tags`/`notes` or create a local event.
 
 Title for display: `summary`, else `"(no title)"`. Never overwrite an existing `summary` with an absent one.
 

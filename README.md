@@ -39,7 +39,7 @@ Obsidian launched from the Dock (macOS) or a desktop launcher has a thin `PATH`,
 |---|---|---|
 | gcloud path | auto-detected on first run, else empty | Absolute path to `gcloud`. |
 | Quota project | empty | Sent as `X-Goog-User-Project`. |
-| Events file | `Calendar/events.yaml` | Vault path of the YAML store. Created on first sync or first local event. |
+| Events file | `Calendar/events.yaml` | Vault-relative path of the YAML store, ending in `.yaml` or `.yml` (no leading `/`, no `..`). Created on first sync or first local event. Moving or renaming it inside Obsidian updates this setting; if it disappears otherwise, sync stops and asks you to fix the path instead of starting a new file. |
 | Days back | `90` | Start of the sync window. |
 | Days ahead | `365` | End of the sync window. |
 | Sync interval (minutes) | `0` | `0` = off. Whole numbers only. Takes effect immediately, no reload. |
