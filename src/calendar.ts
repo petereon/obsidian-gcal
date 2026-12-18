@@ -1,0 +1,399 @@
+import { ItemView, Notice, sanitizeHTMLToDom, setIcon, TFile, type WorkspaceLeaf } from "obsidian";
+import { hm, isPast, keepAttr, type Mode, nowLine, scrollMinute, shiftAnchor, STRIP_TAGS, taskState, type TaskState, toolbarTitle, visibleRange } from "./calview";
+import { descriptionKind, person, textToLines, whenText } from "./format";
+import { calendarColor, monthCells, occurrences, packDay, weekAllDay } from "./layout";
+import type GcalEventsPlugin from "./main";
+import { addDays, monthGrid, parseYmd, weekRange, ymd } from "./range";
+import { displayTitle, type EventRecord, type GTime } from "./schema";
+
+export const CALENDAR_VIEW = "gcal-events-calendar";
+
+const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? v : []);
+const pct = (x: number) => `${x * 100}%`;
+const title = (r: EventRecord) => String(displayTitle(r));
+const timeFmt = () => new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+// Start and end of a timed record as wall-clock times (an overnight event shows its real times on both day segments).
+function timeRange(rec: EventRecord): string {
+  const t = timeFmt();
+  const s = new Date((rec.start as GTime | undefined)?.dateTime ?? NaN), e = new Date((rec.end as GTime | undefined)?.dateTime ?? NaN);
+  if (Number.isNaN(s.getTime())) return "";
+  return Number.isNaN(e.getTime()) ? t.format(s) : `${t.format(s)} – ${t.format(e)}`;
+}
+
+// Google descriptions are untrusted: sanitizeHTMLToDom, then strip anything it left that could load, run or navigate.
+function descriptionDom(html: string): DocumentFragment {
+  const frag = sanitizeHTMLToDom(html);
+  frag.querySelectorAll(STRIP_TAGS.join(",")).forEach((e) => e.remove());
+  frag.querySelectorAll("*").forEach((e) => {
+    for (const a of Array.from(e.attributes)) if (!keepAttr(e.tagName, a.name, a.value)) e.removeAttribute(a.name);
+  });
+  frag.querySelectorAll("a").forEach((a) => {
+    a.setAttribute("target", "_blank");
+    a.setAttribute("rel", "noopener noreferrer");
+  });
+  return frag;
+}
+
+export class CalendarView extends ItemView {
+  private mode: Mode = "week";
+  private anchor = ymd(new Date());
+  private selected?: string;
+  private scrollPending = true; // scroll the week grid to its first event on the next render that has a layout
+  private today = "";
+  private icons = new Map<string, TaskState>(); // per render: task-icon state by record id
+  private bodyEl?: HTMLElement;
+  private detailEl?: HTMLElement;
+  private scrollEl?: HTMLElement;
+  private gridEl?: HTMLElement;
+  private cols: HTMLElement[] = [];
+  private titleEl!: HTMLElement;
+  private prevBtn!: HTMLElement;
+  private nextBtn!: HTMLElement;
+  private modeSel!: HTMLSelectElement;
+
+  constructor(leaf: WorkspaceLeaf, private plugin: GcalEventsPlugin) {
+    super(leaf);
+  }
+
+  getViewType() { return CALENDAR_VIEW; }
+  getDisplayText() { return "Calendar"; }
+  getIcon() { return "calendar"; }
+
+  async onOpen() {
+    const root = this.contentEl;
+    root.empty();
+    root.addClass("gcal-cal");
+    this.buildToolbar(root.createDiv("gcal-cal-toolbar"));
+    this.bodyEl = root.createDiv("gcal-cal-body");
+    // one shared hook that redraws every open calendar view; cleared when the last one closes
+    this.plugin.onLoadedChange = this.plugin.renderCalendars;
+    this.registerInterval(window.setInterval(() => this.tick(), 60_000));
+    this.navigate();
+  }
+
+  async onClose() {
+    if (!this.plugin.calendars().some((v) => v !== this)) this.plugin.onLoadedChange = undefined;
+    this.bodyEl = undefined;
+    this.contentEl.empty();
+  }
+
+  onResize() {
+    if (this.scrollPending) this.applyScroll();
+  }
+
+  private buildToolbar(bar: HTMLElement) {
+    bar.createEl("button", { cls: "gcal-cal-today", text: "Today" }).onclick = () => {
+      this.anchor = ymd(new Date());
+      this.navigate();
+    };
+    const step = (dir: 1 | -1, icon: string) => {
+      const b = bar.createEl("button", { cls: "clickable-icon gcal-cal-step" });
+      setIcon(b, icon);
+      b.onclick = () => {
+        this.anchor = shiftAnchor(this.mode, this.anchor, dir);
+        this.navigate();
+      };
+      return b;
+    };
+    this.prevBtn = step(-1, "chevron-left");
+    this.nextBtn = step(1, "chevron-right");
+    this.titleEl = bar.createDiv({ cls: "gcal-cal-title", attr: { "aria-live": "polite" } });
+    this.modeSel = bar.createEl("select", { cls: "dropdown gcal-cal-mode", attr: { "aria-label": "View" } });
+    this.modeSel.createEl("option", { value: "week", text: "Week" });
+    this.modeSel.createEl("option", { value: "month", text: "Month" });
+    this.modeSel.onchange = () => {
+      this.mode = this.modeSel.value === "month" ? "month" : "week";
+      this.navigate();
+    };
+  }
+
+  private navigate() {
+    this.scrollPending = true;
+    this.plugin.ensureLoaded(visibleRange(this.mode, this.anchor));
+    this.render();
+  }
+
+  private tick() {
+    if (ymd(new Date()) !== this.today) this.render(); // midnight: today circle, past fading, now-line column
+    else this.placeNow();
+  }
+
+  /** Full redraw of grid and detail from the store; called on navigation and whenever the store or note refs change. */
+  render() {
+    const body = this.bodyEl;
+    if (!body) return;
+    const scrollTop = this.scrollEl?.scrollTop;
+    const detailTop = this.detailEl?.scrollTop;
+    const active = body.ownerDocument.activeElement;
+    const focusKey = active instanceof HTMLElement && body.contains(active) ? active.dataset.gcalKey : undefined;
+
+    body.empty();
+    this.scrollEl = this.gridEl = undefined;
+    this.cols = [];
+    this.icons.clear();
+    this.today = ymd(new Date());
+
+    const kind = this.mode === "week" ? "week" : "month";
+    this.titleEl.setText(toolbarTitle(this.mode, this.anchor));
+    this.modeSel.value = this.mode;
+    this.prevBtn.setAttribute("aria-label", `Previous ${kind}`);
+    this.nextBtn.setAttribute("aria-label", `Next ${kind}`);
+
+    const main = body.createDiv("gcal-cal-main");
+    if (this.mode === "week") this.renderWeek(main);
+    else this.renderMonth(main);
+    this.detailEl = body.createDiv({ cls: "gcal-cal-detail", attr: { role: "region", "aria-label": "Event details" } });
+    this.renderDetail();
+    if (detailTop !== undefined) this.detailEl.scrollTop = detailTop;
+
+    if (this.scrollPending) this.applyScroll();
+    else {
+      const scroll = this.scrollEl as HTMLElement | undefined; // set by renderWeek (narrowed to undefined by the reset above)
+      if (scroll && scrollTop !== undefined) scroll.scrollTop = scrollTop;
+    }
+    if (focusKey) Array.from(body.querySelectorAll<HTMLElement>("[data-gcal-key]")).find((e) => e.dataset.gcalKey === focusKey)?.focus();
+  }
+
+  /** Detail-panel-only redraw (also used when the selection changes). */
+  refreshDetail() {
+    if (!this.detailEl) return;
+    const top = this.detailEl.scrollTop;
+    this.renderDetail();
+    this.detailEl.scrollTop = top;
+  }
+
+  private applyScroll() {
+    if (this.mode !== "week") return void (this.scrollPending = false);
+    const grid = this.gridEl, scroll = this.scrollEl;
+    if (!grid || !scroll || !grid.offsetHeight) return; // hidden view: retry on resize / next render
+    const occs = occurrences(this.plugin.events(), weekRange(this.anchor));
+    scroll.scrollTop = Math.max(0, (scrollMinute(occs) - 30) / 1440) * grid.offsetHeight;
+    this.scrollPending = false;
+  }
+
+  private placeNow() {
+    this.bodyEl?.querySelectorAll(".gcal-now").forEach((e) => e.remove());
+    if (this.mode !== "week") return;
+    const pos = nowLine(weekRange(this.anchor), new Date());
+    if (pos && this.cols[pos.col]) this.cols[pos.col].createDiv({ cls: "gcal-now", attr: { "aria-hidden": "true" } }).style.top = pct(pos.frac);
+  }
+
+  private taskIcon(parent: HTMLElement, rec: EventRecord) {
+    let state = this.icons.get(rec.id);
+    if (state === undefined) {
+      const refs = this.plugin.refs;
+      state = refs.hasTasks(rec.id) ? taskState(refs.tasksFor(rec.id)) : "none";
+      this.icons.set(rec.id, state);
+    }
+    if (state === "none") return;
+    const i = parent.createSpan({ cls: "gcal-task-icon", attr: { "aria-label": "Has tasks", role: "img" } });
+    if (state === "done") i.addClass("is-done");
+    setIcon(i, "check-circle-2");
+  }
+
+  private eventEl(parent: HTMLElement, rec: EventRecord, key: string, past: boolean, cls: string): HTMLElement {
+    const el = parent.createDiv({ cls: ["gcal-ev", cls], attr: { tabindex: "0", role: "button", "data-gcal-key": key } });
+    el.dataset.gcalId = rec.id;
+    el.style.setProperty("--gcal-c", `var(${calendarColor(rec)})`);
+    if (past) el.addClass("is-past");
+    if (rec.remote?.state === "missing") el.addClass("is-missing");
+    if (!rec.remote) el.addClass("is-local");
+    if (this.isSelected(rec)) el.addClass("is-selected");
+    el.onclick = () => this.select(rec.id);
+    el.onkeydown = (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      this.select(rec.id);
+    };
+    return el;
+  }
+
+  private titleLine(el: HTMLElement, rec: EventRecord) {
+    const line = el.createDiv("gcal-ev-title");
+    line.createSpan({ cls: "gcal-ev-name", text: title(rec) });
+    this.taskIcon(line, rec);
+  }
+
+  private renderWeek(main: HTMLElement) {
+    const week = weekRange(this.anchor);
+    const occs = occurrences(this.plugin.events(), week);
+    const days = Array.from({ length: 7 }, (_, i) => addDays(week.from, i));
+    const dow = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+    const now = new Date();
+    const wrap = main.createDiv("gcal-week");
+
+    const head = wrap.createDiv("gcal-week-head");
+    head.createDiv("gcal-gutter");
+    for (const d of days) {
+      const cell = head.createDiv("gcal-week-day");
+      if (d < this.today) cell.addClass("is-past");
+      cell.createDiv({ cls: "gcal-week-dow", text: dow.format(parseYmd(d)) });
+      const n = cell.createDiv({ cls: "gcal-daynum", text: String(parseYmd(d).getDate()) });
+      if (d === this.today) n.addClass("is-today");
+    }
+
+    const allDay = wrap.createDiv("gcal-week-allday");
+    const bars = weekAllDay(occs, week);
+    const rows = Math.max(1, ...bars.map((b) => b.row + 1));
+    allDay.createDiv("gcal-gutter").style.gridRow = `1 / span ${rows}`;
+    for (const b of bars) {
+      const last = addDays(week.from, b.startCol + b.span - 1);
+      const el = this.eventEl(allDay, b.rec, `${b.rec.id}|allday`, !b.continuesAfter && last < this.today, "gcal-bar");
+      el.style.gridColumn = `${b.startCol + 2} / span ${b.span}`;
+      el.style.gridRow = String(b.row + 1);
+      if (b.continuesBefore) el.addClass("continues-before");
+      if (b.continuesAfter) el.addClass("continues-after");
+      this.titleLine(el, b.rec);
+    }
+
+    this.scrollEl = wrap.createDiv("gcal-week-scroll");
+    const grid = (this.gridEl = this.scrollEl.createDiv("gcal-week-grid"));
+    const hours = grid.createDiv({ cls: "gcal-gutter gcal-week-hours", attr: { "aria-hidden": "true" } });
+    for (let h = 1; h < 24; h++) hours.createDiv({ cls: "gcal-hour", text: hm(h * 60) }).style.top = pct(h / 24);
+    for (const d of days) {
+      const col = grid.createDiv("gcal-week-col");
+      if (d === this.today) col.addClass("is-today");
+      this.cols.push(col);
+      for (const p of packDay(occs.filter((o) => o.day === d))) {
+        const el = this.eventEl(col, p.rec, `${p.rec.id}|${d}`, isPast(p, now), "gcal-block");
+        el.setCssStyles({ top: pct(p.startMin / 1440), height: pct((p.endMin - p.startMin) / 1440), left: pct(p.col / p.cols), width: pct(1 / p.cols) });
+        this.titleLine(el, p.rec);
+        el.createDiv({ cls: "gcal-ev-time", text: timeRange(p.rec) });
+      }
+    }
+    this.placeNow();
+  }
+
+  private renderMonth(main: HTMLElement) {
+    const range = monthGrid(this.anchor);
+    const cells = monthCells(occurrences(this.plugin.events(), range), range, 3);
+    const month = this.anchor.slice(0, 7);
+    const dow = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+    const firstOf = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+    const now = new Date();
+    const wrap = main.createDiv("gcal-month");
+
+    const head = wrap.createDiv("gcal-month-head");
+    for (let i = 0; i < 7; i++) head.createDiv({ cls: "gcal-month-dow", text: dow.format(parseYmd(addDays(range.from, i))) });
+
+    const grid = wrap.createDiv("gcal-month-grid");
+    grid.style.setProperty("--gcal-rows", String(cells.length / 7));
+    for (const c of cells) {
+      const cell = grid.createDiv("gcal-month-cell");
+      if (c.day.slice(0, 7) !== month) cell.addClass("is-outside");
+      const date = parseYmd(c.day);
+      const n = cell.createDiv({ cls: "gcal-daynum", text: c.day.endsWith("-01") ? firstOf.format(date) : String(date.getDate()) });
+      if (c.day === this.today) n.addClass("is-today");
+      for (const o of c.items) {
+        const el = this.eventEl(cell, o.rec, `${o.rec.id}|${c.day}`, isPast(o, now), o.allDay ? "gcal-chip-allday" : "gcal-chip");
+        if (!o.allDay) {
+          el.createSpan({ cls: "gcal-dot", attr: { "aria-hidden": "true" } });
+          el.createSpan({ cls: "gcal-ev-time", text: hm(o.startMin) });
+        }
+        this.titleLine(el, o.rec);
+      }
+      if (c.more) {
+        cell.createEl("button", { cls: "gcal-more", text: `+${c.more} more` }).onclick = () => {
+          this.mode = "week";
+          this.anchor = c.day;
+          this.navigate();
+        };
+      }
+    }
+  }
+
+  private selectedRecord(): EventRecord | undefined {
+    const sel = this.selected;
+    // a selected id may have been merged into another record since
+    return sel ? this.plugin.events().find((e) => e.id === sel || arr(e.ids).includes(sel)) : undefined;
+  }
+
+  private isSelected(rec: EventRecord): boolean {
+    const sel = this.selected;
+    return !!sel && (rec.id === sel || arr(rec.ids).includes(sel));
+  }
+
+  private select(id: string | undefined) {
+    this.selected = id;
+    this.bodyEl?.querySelectorAll<HTMLElement>(".gcal-ev").forEach((e) => e.toggleClass("is-selected", !!id && e.dataset.gcalId === id));
+    if (this.detailEl) {
+      this.renderDetail();
+      this.detailEl.scrollTop = 0;
+    }
+  }
+
+  private renderDetail() {
+    const el = this.detailEl!;
+    el.empty();
+    const r = this.selectedRecord();
+    this.bodyEl?.toggleClass("has-detail", !!r);
+    if (!r) return;
+
+    const head = el.createDiv("gcal-detail-head");
+    head.createEl("h3", { text: title(r) });
+    const close = head.createEl("button", { cls: "clickable-icon gcal-detail-close", attr: { "aria-label": "Close details" } });
+    setIcon(close, "x");
+    close.onclick = () => this.select(undefined);
+
+    const fields = el.createEl("dl", { cls: "gcal-detail-fields" });
+    const row = (k: string, v: string) => {
+      if (!v) return;
+      fields.createEl("dt", { text: k });
+      fields.createEl("dd", { text: v });
+    };
+    row("When", whenText(r));
+    row("Creator", person(r.creator));
+    row("Organizer", person(r.organizer));
+
+    const desc = r.description;
+    if (typeof desc === "string" && desc.trim()) {
+      const d = el.createDiv("gcal-detail-desc");
+      if (descriptionKind(desc) === "html") d.appendChild(descriptionDom(desc));
+      else for (const line of textToLines(desc)) line ? d.createDiv({ text: line }) : d.createEl("br");
+    }
+
+    const actions = el.createDiv("gcal-detail-actions");
+    const link = r.remote?.html_link;
+    if (typeof link === "string" && link.startsWith("https://")) {
+      actions.createEl("button", { text: "Open in Google Calendar" }).onclick = () => window.open(link, "_blank", "noopener,noreferrer");
+    }
+    actions.createEl("button", { text: "Copy ID" }).onclick = async () => {
+      await navigator.clipboard.writeText(r.id);
+      new Notice(`Copied ${r.id}`);
+    };
+
+    el.createEl("h4", { text: "Tasks" });
+    const tasks = this.plugin.refs.tasksFor(r.id);
+    if (!tasks.length) el.createDiv({ cls: "gcal-detail-empty", text: "No tasks reference this event." });
+    const list = tasks.length ? el.createDiv("gcal-tasks") : el;
+    for (const { path, task } of tasks) {
+      const t = list.createDiv({ cls: "gcal-task", attr: { tabindex: "0", role: "button", "aria-label": `${task.done ? "Done" : "Open"} task: ${task.text} (${path})` } });
+      if (task.done) t.addClass("is-done");
+      const box = t.createEl("input", { type: "checkbox", cls: "task-list-item-checkbox", attr: { tabindex: "-1", "aria-hidden": "true" } });
+      box.checked = task.done;
+      box.disabled = true;
+      t.createSpan({ cls: "gcal-task-text", text: task.text });
+      t.createSpan({ cls: "gcal-task-path", text: path });
+      const open = async () => {
+        const f = this.app.vault.getAbstractFileByPath(path);
+        if (f instanceof TFile) await this.app.workspace.getLeaf(false).openFile(f, { eState: { line: task.line } });
+      };
+      t.onclick = () => void open();
+      t.onkeydown = (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        void open();
+      };
+    }
+
+    el.createEl("h4", { text: "Notes" });
+    const paths = this.plugin.refs.notesFor(r.id);
+    if (!paths.length) return void el.createDiv({ cls: "gcal-detail-empty", text: "No notes reference this event." });
+    const ul = el.createEl("ul", { cls: "gcal-detail-notes" });
+    for (const path of paths) {
+      const a = ul.createEl("li").createEl("a", { text: path, href: "#" });
+      a.onclick = (ev) => { ev.preventDefault(); void this.app.workspace.openLinkText(path, "", false); };
+    }
+  }
+}

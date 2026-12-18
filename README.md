@@ -1,6 +1,6 @@
 # Google Calendar Events for Obsidian
 
-Syncs Google Calendar into one YAML file in your vault, lets you cite an event from any note, and shows every note that cites a given event. Sync is read-only: nothing is ever written to Google.
+Syncs Google Calendar into one YAML file in your vault, shows it as a week or month calendar, lets you cite an event from any note, and shows every note and task that cites a given event. Sync is read-only: nothing is ever written to Google.
 
 - Events live in `Calendar/events.yaml` (path configurable), one record per real-world event.
 - Notes reference events by a stable local ID (`evt-k3f9x2ab`), so a reference survives renames, reschedules and de-duplication.
@@ -62,14 +62,22 @@ Command palette names are prefixed with "Google Calendar Events:".
 | Command | What it does |
 |---|---|
 | Sync now | Syncs today − 14 days to today + 15 days and shows the result as a notice. |
-| Open agenda | Opens the agenda view. The same view opens from the calendar icon in the left ribbon ("Open calendar agenda"). |
+| Open calendar | Opens the calendar view in a tab (or reveals it if one is open). The same view opens from the calendar icon in the left ribbon ("Open calendar"). The command ID is still `gcal-events:open-agenda`, so existing hotkeys keep working. |
 | New local event | Form for a local-only event: title, all day, start, end, location, description. End defaults to 30 minutes after the start (timed) or the start day (all day). |
 | Insert event reference | Pick an event by name and insert `[event:: <id>]` at the cursor (replacing any selection). Every search word must appear in the title or location; nearest to today first, at most 50 shown. |
 | Add event to note properties | Pick an event and add its ID to the active note's `events` property (a list; duplicates are skipped). |
 
-### Agenda view
+### Calendar view
 
-Events grouped by day. Filters: calendar, local or remote, rescheduled, possible duplicates. Selecting an event shows its fields, reschedule history, **Open in Google Calendar**, **Copy ID**, and the notes that cite it. A note is flagged when the event was rescheduled after the note was last modified. The view is a list, not a month or week grid.
+A week (Monday first) or month grid, picked with the **Week/Month** selector. **Today** jumps to the current date; **‹** and **›** step one week or one month. Only the visible days ± 14 days are fetched (see above), and the interval sync re-fetches those ranges every **Sync interval** minutes (5 by default). Times are shown in your computer's time zone.
+
+- **Week:** a header with weekday and date, a row of all-day events as bars spanning their days, and an hour grid (00:00 to 24:00, hour labels in the left gutter) with timed events placed by start and end. Overlapping events sit side by side. A red line marks the current time in today's column and moves every minute. The grid opens scrolled to the earliest timed event of the week, or to 07:00 when there is none.
+- **Month:** 5 or 6 week rows. All-day events are filled bars (one per covered day); timed events show a coloured dot, the start time and the title. A day shows at most 3 events; **+N more** opens the week of that day.
+- **Look:** each calendar gets one colour of the theme palette (picked from its calendar ID); local events are green with a dashed outline. Past events are faded. Events Google no longer returns inside a synced range (`missing`) are faded with a dashed border. Cancelled events are not shown. Today's date is a filled accent circle. All colours come from the active Obsidian theme, so light, dark and custom themes apply.
+- **Detail panel:** click an event, or focus it with Tab and press Enter or Space. The panel opens at the right of the grid (below it when the pane is narrow) and closes with **✕**. It shows only the title (`(no title)` when there is none), **When**, **Creator**, **Organizer** (each hidden when empty), the description, **Open in Google Calendar** (remote events with an `https` link), **Copy ID**, **Tasks** and **Notes**. An HTML description is sanitized: images, frames, scripts, styles and forms are removed, links open in your browser, and only `http`, `https` and `mailto` links stay clickable. A plain-text description keeps its line breaks.
+- **Tasks:** the checkbox tasks linked to the event (see [Referencing events](#referencing-events)), each with its done state, text and note. Clicking one opens the note at that line.
+- **Task icon:** an event with linked tasks shows a check-circle icon next to its title in the grid: grey while any task is open, green when all are done.
+- **Notes:** the notes that reference the event; click one to open it.
 
 ## Referencing events
 
@@ -83,6 +91,15 @@ events: [evt-k3f9x2ab, evt-q8m2c7de]
 ```
 
 An ID is `evt-` plus 8 characters from `a-z` and `2-7`. If two records are merged by de-duplication, the merged-away ID still resolves to the surviving record, so no reference breaks. The backlink index is built once when the workspace loads and then updated as notes change, are renamed or deleted.
+
+### Tasks
+
+A checkbox list item (`- [ ]` open, `- [x]` done; also `*`, `+` and numbered lists, nested or not) is a task of an event when:
+
+- the line contains an inline `[event:: …]`, which links just that task; or
+- the note's `event`/`events` property references the event: then every checkbox in the note is a task of that event, with or without an inline reference. A checkbox that also has an inline reference to another event is a task of both.
+
+As for note references, references inside code are ignored. An inline reference on a line that is not a checkbox stays a plain note reference.
 
 ## Titles instead of IDs (chip rule)
 
@@ -138,13 +155,13 @@ When Google's `etag` for a remote event changes, the record is replaced from Goo
 
 - **Reschedule detection.** On a changed etag, `start` and `end` are compared as instants (all-day events by date; all-day to timed counts as a change). If they differ, an entry `{at, from, to}` is appended to `reschedules`. A time zone label change alone is not a reschedule.
 - **Dedup key.** `iCalUID` plus the instant of `originalStartTime` for a recurring instance (empty otherwise). The same event on two calendars becomes one record: `remote` points at the preferred copy (calendar owner role, then your primary calendar, then first seen) and the others are listed in `remote.also_in`. Events without an `iCalUID` are only matched by calendar and Google ID.
-- **Possible duplicates.** Active events with the same summary and start instant but different dedup keys are never merged. They are counted in the sync notice and listed under the agenda's "Possible duplicates" filter. They are computed in memory, not stored.
+- **Possible duplicates.** Active events with the same summary and start instant but different dedup keys are never merged. They are counted in the sync notice, computed in memory and not stored. The calendar shows both events.
 
 A sync notice reads like `+2 new, 1 rescheduled (Team sync), 0 cancelled, 0 missing, 1 possible duplicates`.
 
 ## Local events
 
-A local event has `remote: null`, the same schema and the same `evt-` IDs. Sync never reads, changes or removes it, and nothing is ever sent to Google. Besides the form, you can write any Google Event field by hand in the YAML (attendees, reminders, and so on). Local events are marked "local" in the agenda.
+A local event has `remote: null`, the same schema and the same `evt-` IDs. Sync never reads, changes or removes it, and nothing is ever sent to Google. Besides the form, you can write any Google Event field by hand in the YAML (attendees, reminders, and so on). In the calendar, local events are green with a dashed outline.
 
 ## Security and privacy
 

@@ -1,6 +1,6 @@
 import { type Editor, MarkdownView, normalizePath, Notice, Plugin, requestUrl, TFile } from "obsidian";
 import { authHeaders, type FetchJson, GcalError, getToken, listCalendars } from "./gcal";
-import { AGENDA_VIEW, AgendaView } from "./agenda";
+import { CALENDAR_VIEW, CalendarView } from "./calendar";
 import { EventSuggestModal, LocalEventModal } from "./modals";
 import { frontmatterRefs, parseInlineRefs, parseTaskRefs, RefIndex } from "./refs";
 import type { Report } from "./reconcile";
@@ -47,9 +47,10 @@ export default class GcalEventsPlugin extends Plugin {
     this.addSettingTab(new GcalSettingTab(this.app, this));
     this.addCommand({ id: "sync-now", name: "Sync now", callback: () => this.sync() });
     this.scheduleSync();
-    this.registerView(AGENDA_VIEW, (leaf) => new AgendaView(leaf, this));
-    this.addRibbonIcon("calendar", "Open calendar agenda", () => void this.openAgenda());
-    this.addCommand({ id: "open-agenda", name: "Open agenda", callback: () => void this.openAgenda() });
+    this.registerView(CALENDAR_VIEW, (leaf) => new CalendarView(leaf, this));
+    this.addRibbonIcon("calendar", "Open calendar", () => void this.openCalendar());
+    // id kept from the agenda view so existing hotkeys still work
+    this.addCommand({ id: "open-agenda", name: "Open calendar", callback: () => void this.openCalendar() });
     this.addCommand({
       id: "new-local-event",
       name: "New local event",
@@ -81,7 +82,7 @@ export default class GcalEventsPlugin extends Plugin {
       if (file.extension !== "md") return;
       const fm = frontmatterRefs(cache.frontmatter);
       this.refs.setNote(file.path, [...new Set([...fm, ...parseInlineRefs(data)])], parseTaskRefs(data, fm));
-      this.agendas().forEach((v) => v.refreshDetail());
+      this.renderCalendars(); // task icons in the grid change with the ref index
     }));
     this.registerEvent(this.app.vault.on("rename", (f, oldPath) => {
       // Follow the events file (or a parent folder) when it is moved, so the next sync does not create a fresh, forked store.
@@ -92,11 +93,11 @@ export default class GcalEventsPlugin extends Plugin {
         void this.loadStore();
       }
       if (f instanceof TFile && f.extension === "md") this.refs.renameNote(oldPath, f.path);
-      this.agendas().forEach((v) => v.refreshDetail());
+      this.renderCalendars(); // task icons in the grid change with the ref index
     }));
     this.registerEvent(this.app.vault.on("delete", (f) => {
       if (f instanceof TFile && f.extension === "md") this.refs.removeNote(f.path);
-      this.agendas().forEach((v) => v.refreshDetail());
+      this.renderCalendars(); // task icons in the grid change with the ref index
     }));
     this.app.workspace.onLayoutReady(() => {
       void this.indexNotes();
@@ -176,23 +177,26 @@ export default class GcalEventsPlugin extends Plugin {
       this.canonical = new Map(this.store.events.flatMap((r) => [r.id, ...(Array.isArray(r.ids) ? r.ids : [])].map((id): [string, string] => [id, r.id])));
       this.refs.refresh();
       this.refreshChips();
-      this.agendas().forEach((v) => v.render());
+      this.renderCalendars();
     } catch (e) {
       if (!(e instanceof StoreError)) throw e;
       new Notice(`Could not read ${f.path}: ${e.message}`);
     }
   }
 
-  private agendas(): AgendaView[] {
-    return this.app.workspace.getLeavesOfType(AGENDA_VIEW).map((l) => l.view).filter((v): v is AgendaView => v instanceof AgendaView);
+  calendars(): CalendarView[] {
+    return this.app.workspace.getLeavesOfType(CALENDAR_VIEW).map((l) => l.view).filter((v): v is CalendarView => v instanceof CalendarView);
   }
 
-  async openAgenda() {
+  // Grid and detail read the store and ref index fresh, so every change to either redraws open calendar views.
+  renderCalendars = () => this.calendars().forEach((v) => v.render());
+
+  async openCalendar() {
     const ws = this.app.workspace;
-    let leaf = ws.getLeavesOfType(AGENDA_VIEW)[0];
+    let leaf = ws.getLeavesOfType(CALENDAR_VIEW)[0];
     if (!leaf) {
       leaf = ws.getLeaf("tab");
-      await leaf.setViewState({ type: AGENDA_VIEW, active: true });
+      await leaf.setViewState({ type: CALENDAR_VIEW, active: true });
     }
     await ws.revealLeaf(leaf);
   }
