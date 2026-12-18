@@ -1,0 +1,68 @@
+import { fetchCalendar, GcalError, listCalendars, type FetchJson } from "./gcal";
+import { reconcile, type FetchedCalendar, type Report } from "./reconcile";
+import { displayTitle, type Store } from "./schema";
+import { parseStore, serializeStore, StoreError } from "./store";
+
+type Opts = { now: string; windowStart: string; windowEnd: string };
+type Sleep = (ms: number) => Promise<void>;
+const DAY = 86_400_000;
+
+export function syncText(oldText: string, fetched: FetchedCalendar[], opts: Opts): { text: string; report: Report } {
+  const store = parseStore(oldText);
+  try {
+    const { store: next, report } = reconcile(store, fetched, opts);
+    return { text: serializeStore(next, oldText), report };
+  } catch (e) {
+    // instant() throws RangeError on an unparsable dateTime; surface it as a store problem so nothing is written.
+    if (e instanceof RangeError) throw new StoreError("An event has an invalid date/time (start, end or originalStartTime)");
+    throw e;
+  }
+}
+
+export function formatReport(r: Report, titleOf: (id: string) => string): string {
+  const resched = r.rescheduled.length ? ` (${r.rescheduled.map(titleOf).join(", ")})` : "";
+  const dups = r.possibleDuplicates.length ? `, ${r.possibleDuplicates.length} possible duplicates` : "";
+  return `+${r.added.length} new, ${r.rescheduled.length} rescheduled${resched}, ${r.cancelled.length} cancelled, ${r.missing.length} missing${dups}`;
+}
+
+export const windowFor = (now: Date, pastDays: number, futureDays: number) => ({
+  timeMin: new Date(now.getTime() - pastDays * DAY).toISOString(),
+  timeMax: new Date(now.getTime() + futureDays * DAY).toISOString(),
+});
+
+// id (and every merged id) → display title. `ids` may be non-array in hand-edited YAML.
+export function titleIndex(store: Store): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const r of store.events) {
+    const t = displayTitle(r);
+    for (const id of [r.id, ...(Array.isArray(r.ids) ? r.ids : [])]) m.set(id, t);
+  }
+  return m;
+}
+
+// listCalendars errors propagate (caller aborts); per-calendar errors become ok:false + a notice.
+export async function fetchAll(
+  fetchJson: FetchJson,
+  headers: Record<string, string>,
+  calendarIds: string[],
+  win: { timeMin: string; timeMax: string },
+  notify: (msg: string) => void,
+  sleep?: Sleep,
+): Promise<FetchedCalendar[]> {
+  const list = await listCalendars(fetchJson, headers, sleep);
+  const primaryId = list.find((c) => c.primary)?.id;
+  const ids = [...new Set(calendarIds.map((id) => (id === "primary" && primaryId ? primaryId : id)))];
+  const out: FetchedCalendar[] = [];
+  for (const id of ids) {
+    try {
+      const fc = await fetchCalendar(fetchJson, headers, id, win, sleep);
+      const entry = list.find((c) => c.id === id);
+      out.push({ ...fc, primary: !!entry?.primary, accessRole: entry?.accessRole ?? fc.accessRole });
+    } catch (e) {
+      // Never echo raw error text: it may carry request headers.
+      notify(e instanceof GcalError ? e.message : `Could not fetch calendar ${id}`);
+      out.push({ calendarId: id, events: [], ok: false });
+    }
+  }
+  return out;
+}

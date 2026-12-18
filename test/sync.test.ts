@@ -1,0 +1,125 @@
+import { describe, expect, test } from "bun:test";
+import { fetchAll, formatReport, syncText, titleIndex, windowFor } from "../src/sync";
+import { parseStore, serializeStore, StoreError } from "../src/store";
+import { GcalError, type FetchJson } from "../src/gcal";
+import type { EventRecord } from "../src/schema";
+import { cal, gev, OPTS } from "./helpers";
+
+describe("syncText", () => {
+  test("absent/empty file → fresh store with synced events", () => {
+    const { text } = syncText("", [cal("c1", [gev()])], OPTS);
+    expect(parseStore(text).events).toHaveLength(1);
+  });
+
+  test("malformed existing file → throws StoreError, never returns text", () => {
+    expect(() => syncText("events: [", [cal("c1", [gev()])], OPTS)).toThrow(StoreError);
+  });
+
+  test("second sync with a manual edit between preserves the edit", () => {
+    const t1 = syncText("", [cal("c1", [gev()])], OPTS).text;
+    const s = parseStore(t1);
+    s.events[0].tags = ["mine"];
+    const t2 = syncText(serializeStore(s), [cal("c1", [gev()])], OPTS).text;
+    expect(parseStore(t2).events[0].tags).toEqual(["mine"]);
+  });
+
+  test("unparsable dateTime in the store → StoreError, not a bare RangeError", () => {
+    const bad = "version: 1\nevents:\n  - id: evt-aaaaaaaa\n    remote: null\n    start: { dateTime: nonsense }\n";
+    expect(() => syncText(bad, [cal("c1", [gev()])], OPTS)).toThrow(StoreError); // second record forces the sort comparator
+  });
+});
+
+test("formatReport", () => {
+  expect(formatReport({ added: ["a", "b"], rescheduled: ["a"], cancelled: [], missing: [], possibleDuplicates: [] }, (id) => "Team sync"))
+    .toBe("+2 new, 1 rescheduled (Team sync), 0 cancelled, 0 missing");
+});
+
+test("formatReport lists every rescheduled title and possible duplicates", () => {
+  const r = { added: [], rescheduled: ["a", "b"], cancelled: ["c"], missing: [], possibleDuplicates: [["x", "y"]] as [string, string][] };
+  expect(formatReport(r, (id) => id.toUpperCase())).toBe("+0 new, 2 rescheduled (A, B), 1 cancelled, 0 missing, 1 possible duplicates");
+});
+
+test("windowFor: now ± days as RFC3339 UTC", () => {
+  expect(windowFor(new Date("2026-12-18T12:00:00Z"), 90, 365)).toEqual({
+    timeMin: "2026-09-19T12:00:00.000Z",
+    timeMax: "2027-12-18T12:00:00.000Z",
+  });
+});
+
+describe("titleIndex", () => {
+  const rec = (over: Partial<EventRecord>): EventRecord => ({ id: "evt-aaaaaaaa", ids: [], tags: [], notes: "", reschedules: [], remote: null, ...over });
+
+  test("maps id and merged ids to displayTitle", () => {
+    const m = titleIndex({ version: 1, events: [rec({ summary: "Team sync", ids: ["evt-bbbbbbbb"] }), rec({ id: "evt-cccccccc" })] });
+    expect(m.get("evt-aaaaaaaa")).toBe("Team sync");
+    expect(m.get("evt-bbbbbbbb")).toBe("Team sync");
+    expect(m.get("evt-cccccccc")).toBe("(no title)");
+  });
+
+  test("tolerates non-array ids", () => {
+    const m = titleIndex({ version: 1, events: [rec({ summary: "X", ids: null as any })] });
+    expect(m.get("evt-aaaaaaaa")).toBe("X");
+  });
+});
+
+describe("fetchAll", () => {
+  const WIN = { timeMin: "2026-09-19T00:00:00Z", timeMax: "2027-12-18T00:00:00Z" };
+  const list = { items: [
+    { id: "me@example.com", summary: "Me", primary: true, accessRole: "owner" },
+    { id: "team@group.calendar.google.com", summary: "Team", accessRole: "reader" },
+  ] };
+  const events = (items = [gev()]) => ({ accessRole: "owner", timeZone: "Europe/Bratislava", items });
+  const noSleep = async () => {};
+
+  function fake(routes: Record<string, () => Promise<{ status: number; json: any }>>) {
+    const urls: string[] = [];
+    const fj: FetchJson = (url) => {
+      urls.push(url);
+      const key = Object.keys(routes).find((k) => url.includes(k));
+      return key ? routes[key]() : Promise.resolve({ status: 404, json: null });
+    };
+    return { fj, urls };
+  }
+  const ok = (json: any) => async () => ({ status: 200, json });
+
+  test("resolves 'primary' to the real id, sets primary and accessRole from calendarList, fetches duplicates once", async () => {
+    const { fj, urls } = fake({ calendarList: ok(list), "me%40example.com/events": ok(events()) });
+    const notes: string[] = [];
+    const out = await fetchAll(fj, {}, ["primary", "me@example.com"], WIN, (m) => notes.push(m), noSleep);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ calendarId: "me@example.com", primary: true, accessRole: "owner", ok: true });
+    expect(urls.filter((u) => u.includes("/events"))).toHaveLength(1);
+    expect(urls.find((u) => u.includes("/events"))).toContain(`timeMin=${encodeURIComponent(WIN.timeMin)}`);
+    expect(notes).toEqual([]);
+  });
+
+  test("GcalError on one calendar → ok:false entry plus its message; others still fetched", async () => {
+    const { fj } = fake({
+      calendarList: ok(list),
+      "me%40example.com/events": ok(events()),
+      "team%40group": async () => ({ status: 404, json: { error: { code: 404, errors: [{ reason: "notFound" }] } } }),
+    });
+    const notes: string[] = [];
+    const out = await fetchAll(fj, {}, ["primary", "team@group.calendar.google.com"], WIN, (m) => notes.push(m), noSleep);
+    expect(out[0].ok).toBe(true);
+    expect(out[1]).toEqual({ calendarId: "team@group.calendar.google.com", events: [], ok: false });
+    expect(notes).toEqual(["Calendar ID not found. Check the calendar list in settings."]);
+  });
+
+  test.each([
+    ["rejected fetch", () => Promise.reject(new Error("net::ERR Authorization: Bearer secret"))],
+    ["null body", async () => ({ status: 200, json: null })],
+    ["non-JSON body", async () => ({ status: 200, json: undefined })],
+  ])("%s → ok:false and a generic notice without raw error text", async (_n, route) => {
+    const { fj } = fake({ calendarList: ok(list), "team%40group": route });
+    const notes: string[] = [];
+    const out = await fetchAll(fj, {}, ["team@group.calendar.google.com"], WIN, (m) => notes.push(m), noSleep);
+    expect(out).toEqual([{ calendarId: "team@group.calendar.google.com", events: [], ok: false }]);
+    expect(notes).toEqual(["Could not fetch calendar team@group.calendar.google.com"]);
+  });
+
+  test("calendarList failure propagates (caller aborts the sync)", async () => {
+    const { fj } = fake({ calendarList: async () => ({ status: 401, json: { error: { code: 401 } } }) });
+    await expect(fetchAll(fj, {}, ["primary"], WIN, () => {}, noSleep)).rejects.toBeInstanceOf(GcalError);
+  });
+});
