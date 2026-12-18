@@ -2,7 +2,7 @@ import { type Editor, MarkdownView, normalizePath, Notice, Plugin, requestUrl, T
 import { authHeaders, type FetchJson, GcalError, getToken, listCalendars } from "./gcal";
 import { AGENDA_VIEW, AgendaView } from "./agenda";
 import { EventSuggestModal, LocalEventModal } from "./modals";
-import { frontmatterRefs, parseInlineRefs, RefIndex } from "./refs";
+import { frontmatterRefs, parseInlineRefs, parseTaskRefs, RefIndex } from "./refs";
 import type { Report } from "./reconcile";
 import { displayTitle, type EventRecord, newId, type Store } from "./schema";
 import { defaultSettings, GcalSettingTab, type Settings } from "./settings";
@@ -79,7 +79,8 @@ export default class GcalEventsPlugin extends Plugin {
     });
     this.registerEvent(this.app.metadataCache.on("changed", (file, data, cache) => {
       if (file.extension !== "md") return;
-      this.refs.setNote(file.path, [...new Set([...frontmatterRefs(cache.frontmatter), ...parseInlineRefs(data)])]);
+      const fm = frontmatterRefs(cache.frontmatter);
+      this.refs.setNote(file.path, [...new Set([...fm, ...parseInlineRefs(data)])], parseTaskRefs(data, fm));
       this.agendas().forEach((v) => v.refreshDetail());
     }));
     this.registerEvent(this.app.vault.on("rename", (f, oldPath) => {
@@ -241,7 +242,8 @@ export default class GcalEventsPlugin extends Plugin {
     await Promise.all(this.app.vault.getMarkdownFiles().map(async (f) => {
       const body = await this.app.vault.cachedRead(f);
       // read the cache after the await so a "changed" event that fired meanwhile is not overwritten with stale frontmatter
-      this.refs.setNote(f.path, [...new Set([...frontmatterRefs(this.app.metadataCache.getFileCache(f)?.frontmatter), ...parseInlineRefs(body)])]);
+      const fm = frontmatterRefs(this.app.metadataCache.getFileCache(f)?.frontmatter);
+      this.refs.setNote(f.path, [...new Set([...fm, ...parseInlineRefs(body)])], parseTaskRefs(body, fm));
     }));
   }
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { frontmatterRefs, parseInlineRefs, RefIndex } from "../src/refs";
+import { frontmatterRefs, parseInlineRefs, parseTaskRefs, RefIndex, type TaskRef } from "../src/refs";
 
 test("inline refs: variants, dedupe, order", () => {
   expect(parseInlineRefs("a [event:: evt-aaaaaaaa] b [event::evt-bbbbbbbb ] c [event:: evt-aaaaaaaa]")).toEqual(["evt-aaaaaaaa", "evt-bbbbbbbb"]);
@@ -85,4 +85,81 @@ test("CRLF line endings: fences with and without info strings are stripped", () 
   expect(parseInlineRefs("```\r\n[event:: evt-aaaaaaaa]\r\n```\r\n[event:: evt-bbbbbbbb]")).toEqual(["evt-bbbbbbbb"]);
   expect(parseInlineRefs("```js\r\n[event:: evt-aaaaaaaa]\r\n```\r\n[event:: evt-bbbbbbbb]")).toEqual(["evt-bbbbbbbb"]);
   expect(parseInlineRefs("~~~md\r\n[event:: evt-aaaaaaaa]\r\n~~~\r\n[event:: evt-bbbbbbbb]")).toEqual(["evt-bbbbbbbb"]);
+});
+
+const A = "evt-aaaaaaaa";
+const B = "evt-bbbbbbbb";
+
+test("tasks: inline ref on a checkbox line", () => {
+  expect(parseTaskRefs(`- [ ] call vendor [event:: ${A}]`)).toEqual([{ id: A, line: 0, text: "call vendor", done: false }]);
+  expect(parseTaskRefs(`- [x] done [event:: ${A}]`)[0].done).toBe(true);
+  for (const marker of ["* [X]", "1. [ ]", "1) [ ]", "+ [ ]", "    - [ ]", "\t- [ ]"]) {
+    expect(parseTaskRefs(`${marker} t [event:: ${A}]`).map((t) => t.id)).toEqual([A]);
+  }
+  expect(parseTaskRefs(`* [X] t [event:: ${A}]`)[0].done).toBe(true);
+});
+
+test("tasks: non-checkbox lines produce nothing", () => {
+  expect(parseTaskRefs(`- plain [event:: ${A}]\n- [ ] no ref\npara [event:: ${A}]\n[ ] not a list [event:: ${A}]`)).toEqual([]);
+});
+
+test("tasks: two refs on a line, markers removed from text", () => {
+  expect(parseTaskRefs(`- [ ] a [event:: ${A}]  b   [event:: ${B}]`)).toEqual([
+    { id: A, line: 0, text: "a b", done: false },
+    { id: B, line: 0, text: "a b", done: false },
+  ]);
+});
+
+test("tasks: code ignored and line numbers stay original; CRLF", () => {
+  const text = `intro\n\`\`\`\n- [ ] x [event:: ${A}]\n\`\`\`\n- [ ] after [event:: ${B}]\n- [ ] \`[event:: ${A}]\` span`;
+  expect(parseTaskRefs(text)).toEqual([{ id: B, line: 4, text: "after", done: false }]);
+  expect(parseTaskRefs(text.replace(/\n/g, "\r\n"))).toEqual([{ id: B, line: 4, text: "after", done: false }]);
+});
+
+test("tasks: invalid ids ignored", () => {
+  expect(parseTaskRefs("- [ ] t [event:: evt-bad]")).toEqual([]);
+});
+
+test("tasks: note-level ids make every checkbox a task", () => {
+  const text = `- [ ] one\n- bullet\n- [x] two\ntext\n1. [ ] three`;
+  expect(parseTaskRefs(text, [A])).toEqual([
+    { id: A, line: 0, text: "one", done: false },
+    { id: A, line: 2, text: "two", done: true },
+    { id: A, line: 4, text: "three", done: false },
+  ]);
+  expect(parseTaskRefs(`- [ ] x [event:: ${B}]`, [A]).map((t) => t.id)).toEqual([A, B]);
+  expect(parseTaskRefs(`- [ ] x [event:: ${A}]`, [A])).toEqual([{ id: A, line: 0, text: "x", done: false }]);
+  expect(parseTaskRefs("- [ ] x", [A, B]).map((t) => t.id)).toEqual([A, B]);
+  expect(parseTaskRefs("```\n- [ ] x\n```", [A])).toEqual([]);
+  expect(parseTaskRefs("- [ ] x", [])).toEqual([]);
+});
+
+const t = (id: string, line: number, text = "t"): TaskRef => ({ id, line, text, done: false });
+
+test("index: tasksFor, alias resolution, hasTasks", () => {
+  const map: Record<string, string> = { [A]: A, "evt-oldoldol": A };
+  const idx = new RefIndex((id) => map[id]);
+  const task = t("evt-oldoldol", 3);
+  idx.setNote("a.md", ["evt-oldoldol"], [task]);
+  expect(idx.tasksFor(A)).toEqual([{ path: "a.md", task }]);
+  expect(idx.hasTasks(A)).toBe(true);
+  expect(idx.hasTasks(B)).toBe(false);
+  expect(idx.tasksFor(B)).toEqual([]);
+});
+
+test("index: tasks ordered by path then line; setNote replaces; remove and rename move them", () => {
+  const idx = new RefIndex((id) => id);
+  idx.setNote("b.md", [A], [t(A, 5), t(A, 1)]);
+  idx.setNote("a.md", [A], [t(A, 9)]);
+  expect(idx.tasksFor(A).map((x) => [x.path, x.task.line])).toEqual([["a.md", 9], ["b.md", 1], ["b.md", 5]]);
+  idx.setNote("b.md", [A], [t(A, 2)]);
+  expect(idx.tasksFor(A).map((x) => [x.path, x.task.line])).toEqual([["a.md", 9], ["b.md", 2]]);
+  idx.renameNote("b.md", "c.md");
+  expect(idx.tasksFor(A).map((x) => x.path)).toEqual(["a.md", "c.md"]);
+  idx.removeNote("a.md");
+  idx.setNote("c.md", [A]);
+  expect(idx.hasTasks(A)).toBe(false);
+  idx.setNote("d.md", [A], [t(A, 0)]);
+  idx.removeNote("d.md");
+  expect(idx.hasTasks(A)).toBe(false);
 });
