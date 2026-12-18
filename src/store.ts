@@ -18,7 +18,12 @@ export function parseStore(text: string): Store {
     if (!e || typeof e !== "object" || Array.isArray(e)) throw new StoreError("Each event must be a mapping");
     // defaults listed first so envelope keys keep a canonical order (id, ids, tags, ...)
     const r = e as Partial<EventRecord>;
-    return { id: r.id, ids: [], tags: [], notes: "", reschedules: [], remote: null, ...r } as EventRecord;
+    const out = { id: r.id, ids: [], tags: [], notes: "", reschedules: [], remote: null, ...r } as EventRecord;
+    // Present-but-wrong envelope values (e.g. `ids:` with no value) would crash reconcile; reset them.
+    for (const k of ["ids", "tags", "reschedules"] as const) if (!Array.isArray(out[k])) out[k] = [];
+    if (typeof out.notes !== "string") out.notes = "";
+    if (out.remote === undefined) out.remote = null;
+    return out;
   });
   return { version: 1, events };
 }

@@ -23,6 +23,19 @@ describe("syncText", () => {
     expect(parseStore(t2).events[0].tags).toEqual(["mine"]);
   });
 
+  test("event with ids: null still syncs and is preserved", () => {
+    const t1 = syncText("", [cal("c1", [gev()])], OPTS).text;
+    const withNull = t1.replace(/^    ids: \[\]$/m, "    ids: null");
+    expect(withNull).toContain("ids: null");
+    const { text, report } = syncText(withNull, [cal("c1", [gev({ etag: '"e2"', summary: "Renamed" })])], OPTS);
+    const [r] = parseStore(text).events;
+    expect(parseStore(text).events).toHaveLength(1);
+    expect(r.id).toBe(parseStore(t1).events[0].id);
+    expect(r.summary).toBe("Renamed");
+    expect(r.ids).toEqual([]);
+    expect(report.added).toEqual([]);
+  });
+
   test("unparsable dateTime in the store → StoreError, not a bare RangeError", () => {
     const bad = "version: 1\nevents:\n  - id: evt-aaaaaaaa\n    remote: null\n    start: { dateTime: nonsense }\n";
     expect(() => syncText(bad, [cal("c1", [gev()])], OPTS)).toThrow(StoreError); // second record forces the sort comparator

@@ -101,3 +101,29 @@ test("shared object references never become anchors/aliases", () => {
   expect(out).not.toMatch(/(^|[\s:-])[&*][A-Za-z0-9_]/m);
   expect(parseStore(out).events[1]!.start).toEqual({ date: "2026-12-24" });
 });
+
+test("present-but-wrong envelope values are normalised; valid ones kept", () => {
+  const s = parseStore(`version: 1
+events:
+  - id: evt-aaaaaaaa
+    ids:
+    tags:
+    reschedules:
+    notes:
+  - id: evt-bbbbbbbb
+    ids: 5
+    tags: x
+    notes: 7
+  - id: evt-cccccccc
+    ids: [evt-dddddddd]
+    tags: [t]
+    notes: hi
+    reschedules: [{ at: "2026-12-01T00:00:00Z" }]
+    remote: { calendar_id: c1 }
+`);
+  const env = (r: EventRecord) => ({ ids: r.ids, tags: r.tags, notes: r.notes, reschedules: r.reschedules, remote: r.remote });
+  const blank = { ids: [], tags: [], notes: "", reschedules: [], remote: null };
+  expect(env(s.events[0])).toEqual(blank);
+  expect(env(s.events[1])).toEqual(blank);
+  expect(env(s.events[2])).toEqual({ ids: ["evt-dddddddd"], tags: ["t"], notes: "hi", reschedules: [{ at: "2026-12-01T00:00:00Z" }] as any, remote: { calendar_id: "c1" } as any });
+});
