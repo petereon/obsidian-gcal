@@ -61,3 +61,7 @@ A Markdown task line (`- [ ] …` / `- [x] …`, also `*`/`+`/numbered lists, ne
 text, note, click opens the note at the line). Events with at least one linked task show a check-circle icon in the
 week and month views (green when all linked tasks are done). Refs in code fences/inline code are ignored, as for
 note references. A ref on a non-task line remains a plain note reference.
+
+If a note is connected to an event through its `event`/`events` properties, every checkbox in that note is a task of
+that event (with or without an inline ref). A checkbox that also carries an inline ref to another event is a task of
+both events.
