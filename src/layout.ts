@@ -27,8 +27,9 @@ function expand(rec: EventRecord, r: Range, out: Occurrence[]): void {
   const start = new Date(s.dateTime);
   if (Number.isNaN(start.getTime())) return;
   let stop = new Date(typeof e?.dateTime === "string" ? e.dateTime : NaN);
-  if (!(stop > start)) stop = new Date(start.getTime() + 30 * MIN);
   const first = ymd(start);
+  // synthesized minimum: never spill past start's local midnight
+  if (!(stop > start)) stop = new Date(Math.min(start.getTime() + 30 * MIN, parseYmd(addDays(first, 1)).getTime()));
   for (let d = first < r.from ? r.from : first; d < r.to; d = addDays(d, 1)) {
     const dayStart = parseYmd(d), next = parseYmd(addDays(d, 1));
     if (stop <= dayStart) break;

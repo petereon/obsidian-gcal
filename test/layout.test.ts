@@ -36,6 +36,15 @@ test("occurrences: zero and negative duration get 30 minutes", () => {
   expect(o.map((x) => [x.startMin, x.endMin])).toEqual([[540, 570], [540, 570], [540, 570]]);
 });
 
+test("occurrences: synthesized minimum end never crosses midnight", () => {
+  const zero = occurrences([timed(iso(2026, 12, 18, 23, 50), iso(2026, 12, 18, 23, 50))], R);
+  expect(zero.map((x) => [x.day, x.startMin, x.endMin, x.continuesAfter])).toEqual([["2026-12-18", 1430, 1440, false]]);
+  const endless = occurrences([timed(iso(2026, 12, 18, 23, 45))], R);
+  expect(endless.map((x) => [x.day, x.startMin, x.endMin, x.continuesAfter])).toEqual([["2026-12-18", 1425, 1440, false]]);
+  const real = occurrences([timed(iso(2026, 12, 18, 23, 50), iso(2026, 12, 19, 0, 10))], R);
+  expect(real.map((x) => [x.day, x.startMin, x.endMin])).toEqual([["2026-12-18", 1430, 1440], ["2026-12-19", 0, 10]]);
+});
+
 test("occurrences: all-day exclusive end", () => {
   const o = occurrences([allDay("2027-01-07", "2027-01-12")], { from: "2027-01-04", to: "2027-01-18" });
   expect(o.map((x) => x.day)).toEqual(["2027-01-07", "2027-01-08", "2027-01-09", "2027-01-10", "2027-01-11"]);
@@ -94,6 +103,11 @@ test("packDay: non-overlapping and back-to-back", () => {
   expect(p.map((x) => [x.col, x.cols])).toEqual([[0, 1], [0, 1], [0, 1]]);
 });
 
+test("packDay: clusters are isolated", () => {
+  const p = packDay([occ({ startMin: 540, endMin: 600 }), occ({ startMin: 570, endMin: 630 }), occ({ startMin: 720, endMin: 780 })]);
+  expect(p.map((x) => [x.col, x.cols])).toEqual([[0, 2], [1, 2], [0, 1]]);
+});
+
 test("packDay: equal starts ordered by id, all-day excluded", () => {
   const a = rec({}), b = rec({});
   const p = packDay([occ({ rec: b, startMin: 600, endMin: 660 }), occ({ rec: a, startMin: 600, endMin: 660 }), occ({ allDay: true, startMin: 0, endMin: 1440 })]);
@@ -132,4 +146,8 @@ test("calendarColor", () => {
   expect(a).toBe(a2);
   for (const id of ["a", "b", "primary", "x@group.calendar.google.com", ""]) expect(names).toContain(calendarColor(rec({}, { calendar_id: id })));
   expect(names).toContain(calendarColor(rec({}, { state: "active" })));
+  const seen = new Set(Array.from({ length: 40 }, (_, i) => calendarColor(rec({}, { calendar_id: `cal-${i}@group.calendar.google.com` }))));
+  expect(seen.size).toBeGreaterThanOrEqual(5);
+  expect(calendarColor(rec({}, { calendar_id: "primary" }))).toBe("--color-orange");
+  expect(calendarColor(rec({}, { calendar_id: "work@example.com" }))).toBe("--color-purple");
 });
