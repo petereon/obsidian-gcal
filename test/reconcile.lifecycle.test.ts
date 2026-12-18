@@ -62,3 +62,11 @@ test("failed calendar fetch marks nothing missing and loses no also_in", () => {
   const r = reconcile(two,[cal("own",[]),cal("rdr",[],{ok:false})],OPTS);
   expect(r.store.events[0].remote!.state).toBe("active"); expect(r.store.events[0].remote!.also_in).toHaveLength(1);
 });
+
+test("missing record seen again only via also_in copy → active", () => {
+  const two = reconcile(emptyStore,[cal("own",[gev({id:"a"})]),cal("rdr",[gev({id:"b"})],{accessRole:"reader"})],OPTS).store;
+  const m = reconcile(two,[cal("own",[]),cal("rdr",[],{accessRole:"reader"})],OPTS).store;
+  expect(m.events[0].remote!.state).toBe("missing");
+  const r = reconcile(m,[cal("own",[]),cal("rdr",[gev({id:"b"})],{accessRole:"reader"})],OPTS);
+  expect(r.store.events[0].remote!.state).toBe("active"); expect(r.report.missing).toEqual([]);
+});

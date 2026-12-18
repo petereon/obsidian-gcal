@@ -51,6 +51,7 @@ export function reconcile(input: Store, fetched: FetchedCalendar[], opts: Opts):
 
       const r = merge(store, hits); seen.add(r.id);
       const cur = r.remote!;
+      if (cur.state === "missing") cur.state = "active"; // seen via any copy; cancellation stays canonical-only
       if (cur.calendar_id === fc.calendarId && cur.id === g.id) {
         if (cur.etag === remote.etag) { cur.synced_at = opts.now; cur.state = "active"; }
         else replace(store, r, body, remote, report, opts.now);
