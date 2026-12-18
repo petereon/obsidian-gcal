@@ -54,3 +54,10 @@ click one to see what matters, and trace it to the notes that cite it.
 
 ## Non-goals
 Day view, creating or editing events from the grid, drag and drop, per-calendar visibility toggles, search.
+
+## Event-linked tasks (added by the user)
+A Markdown task line (`- [ ] …` / `- [x] …`, also `*`/`+`/numbered lists, nested) in any note that contains
+`[event:: evt-…]` is a task connected to that event. The detail panel shows them in a "Tasks" block (checkbox state,
+text, note, click opens the note at the line). Events with at least one linked task show a check-circle icon in the
+week and month views (green when all linked tasks are done). Refs in code fences/inline code are ignored, as for
+note references. A ref on a non-task line remains a plain note reference.

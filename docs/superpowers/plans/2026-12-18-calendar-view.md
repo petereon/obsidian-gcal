@@ -16,7 +16,7 @@
 - Colours: ONLY Obsidian CSS variables in `styles.css` (`--background-primary/secondary`, `--background-modifier-*`, `--text-normal/muted/faint/on-accent`, `--interactive-accent`, `--color-red/orange/yellow/green/cyan/blue/purple/pink`, `--divider-color`, `--radius-*`, `--size-*`, `--font-*`). No hex/rgb literals except inside `color-mix()` arguments that use variables. Light and dark themes must both work.
 - Untrusted text (titles, names, emails, calendar ids) is inserted with `createEl({text})`/`setText`/`textContent` only. The ONLY HTML insertion is the description, via `sanitizeHTMLToDom`.
 - Weeks start Monday. Local dates are `YYYY-MM-DD` strings; ranges are `{from, to}` with `to` exclusive. Times render in the machine's local zone.
-- Detail panel shows exactly: title, When, Creator, Organizer, description, Copy ID, Open in Google Calendar (only for `https://` links), and notes that reference the event. No reminders/status/transparency/eventType/raw JSON.
+- Detail panel shows exactly: title, When, Creator, Organizer, description, Copy ID, Open in Google Calendar (only for `https://` links), a "Tasks" block, and notes that reference the event. No reminders/status/transparency/eventType/raw JSON.
 - Remove all Rescheduled / possible-duplicate UI. Do not remove `reschedules` recording or `possibleDuplicates` from reconcile.
 - Cancelled events (`remote.state === "cancelled"`) are not drawn. `missing` events are drawn faded. Local events (`remote === null`) use the green palette colour and a dashed outline.
 - The store write path, token handling, `validYamlPath`, `ensureFile` and all reconcile semantics are unchanged.
@@ -28,7 +28,8 @@
 2. Events that cross local midnight, end exactly at midnight, or have zero/negative duration render in sane columns, not NaN or negative heights (Task 2).
 3. All-day event with exclusive end: covers `start..end-1` only; one-day all-day is one day (Task 2).
 4. Description that is plain text with `<` characters, or HTML with `<script>`, `onclick`, `javascript:` links: nothing executes; plain text keeps line breaks (Task 2 detection helper, Task 4 rendering).
-5. Rapid navigation (clicking › five times) triggers coalesced fetches, never overlapping syncs, never a lost final range (Task 3).
+5. A checkbox line with a ref AFTER a fenced code block reports the right line number; the same ref in prose is a note reference but not a task (Task 4).
+6. Rapid navigation (clicking › five times) triggers coalesced fetches, never overlapping syncs, never a lost final range (Task 3).
 
 ---
 
@@ -147,7 +148,34 @@ export function windowForRange(r: Range): { timeMin: string; timeMax: string }  
 
 ---
 
-### Task 4: Calendar view (week + month), detail panel, styles
+### Task 4: Event-linked tasks (pure parse + index)
+
+**Files:**
+- Modify: `src/refs.ts`, `src/main.ts` (only the two `setNote` call sites), `test/refs.test.ts`
+
+**Interfaces — Produces** (used by Task 5):
+```ts
+// refs.ts
+export type TaskRef = { id: string; line: number; text: string; done: boolean };   // line is 0-based in the note text
+export function parseTaskRefs(text: string): TaskRef[]
+// A task line = a Markdown list item with a checkbox: /^\s*(?:[-*+]|\d+[.)])\s+\[( |x|X)\]\s+(.*)$/ whose text contains one or more inline refs `[event:: evt-xxxxxxxx]` (same ID rules as parseInlineRefs). One TaskRef PER (line, id). `text` = the item text with the `[event:: …]` markers removed and whitespace collapsed/trimmed. `done` = checkbox is x/X. Lines inside fenced code and inline-code spans are ignored (same rules as parseInlineRefs). CRLF tolerated. Line numbers refer to the ORIGINAL text, so `stripCode` must keep one output entry per input line (push "" for dropped fence lines instead of skipping) — existing ref tests must stay green.
+// RefIndex additions
+setNote(path: string, ids: string[], tasks?: TaskRef[]): void   // tasks default []
+tasksFor(canonicalId: string): { path: string; task: TaskRef }[]   // resolves each task's id through the resolver like notesFor does; stable order by path then line
+hasTasks(canonicalId: string): boolean
+// removeNote / renameNote move/remove the note's tasks together with its ids.
+```
+**Wiring:** both `setNote` call sites in `main.ts` (the `metadataCache.on("changed")` handler and the startup `indexNotes`) pass `parseTaskRefs(text)` as the third argument. Nothing else in main.ts changes.
+
+- [ ] **Step 1: Write failing tests** in `test/refs.test.ts`: (a) `- [ ] call vendor [event:: evt-aaaaaaaa]` → one TaskRef `{id:"evt-aaaaaaaa", line:0, text:"call vendor", done:false}`; `- [x] done [event:: evt-aaaaaaaa]` → `done:true`; `* [X]` and `1. [ ]` and `1) [ ]` forms parse; indented (nested) items parse; (b) a plain bullet without a checkbox, and a checkbox line without a ref, produce nothing; a plain paragraph line with a ref produces nothing here (still an inline ref for notes); (c) two refs on one task line → two TaskRefs, text without either marker; (d) refs inside a fenced block and inside inline code produce nothing, AND a task AFTER a fenced block reports the correct original `line` number (e.g. fence occupying lines 1–3, task on line 4 → `line:4`); CRLF text gives the same lines; (e) `[event:: evt-bad]` (invalid id) ignored; (f) RefIndex: `setNote("a.md", ["evt-aaaaaaaa"], [task])` → `tasksFor("evt-aaaaaaaa")` returns `[{path:"a.md", task}]`; a task whose id is an alias resolves to the canonical id via the resolver; `hasTasks` true/false; `removeNote` removes its tasks; `renameNote` moves them to the new path; ordering by path then line across two notes; `setNote` called again for the same path REPLACES that note's tasks.
+- [ ] **Step 2: Run** `bun test test/refs.test.ts`; expect the new tests FAIL.
+- [ ] **Step 3: Implement** per Interfaces. Keep `parseInlineRefs`/`frontmatterRefs` behaviour unchanged.
+- [ ] **Step 4: Run** focused test, `bun test`, `bunx tsc --noEmit`, `bun run build`.
+- [ ] **Step 5: Commit** `feat: index checkbox tasks that reference events`.
+
+---
+
+### Task 5: Calendar view (week + month), detail panel, styles
 
 **Files:**
 - Create: `src/calendar.ts`
@@ -155,7 +183,7 @@ export function windowForRange(r: Range): { timeMin: string; timeMax: string }  
 - Modify: `src/main.ts` (register `CALENDAR_VIEW`, keep command id `gcal-events:open-agenda` but label it "Open calendar", ribbon label "Open calendar", the metadata-changed/vault refresh hooks now call the new view's `render()`/`refreshDetail()`), `styles.css` (replace the agenda classes), `README.md` (commands/view description)
 - Read: `src/range.ts`, `src/layout.ts`, `src/format.ts`, `src/schema.ts`, existing `src/agenda.ts` (detail pane code to reuse: backlinks, Copy ID, Open in Google Calendar)
 
-**Interfaces — Consumes:** Tasks 1–3 (`weekRange`, `monthGrid`, `addDays`, `ymd`; `occurrences`, `packDay`, `monthCells`, `weekAllDay`, `calendarColor`, `person`, `descriptionKind`, `textToLines`, `whenText`; `plugin.ensureLoaded`, `plugin.events()`, `plugin.refs.notesFor`, `plugin.onLoadedChange`).
+**Interfaces — Consumes:** Tasks 1–4 (`weekRange`, `monthGrid`, `addDays`, `ymd`; `occurrences`, `packDay`, `monthCells`, `weekAllDay`, `calendarColor`, `person`, `descriptionKind`, `textToLines`, `whenText`; `plugin.ensureLoaded`, `plugin.events()`, `plugin.refs.notesFor`, `plugin.refs.tasksFor`, `plugin.refs.hasTasks`, `plugin.onLoadedChange`).
 **Produces:** `export const CALENDAR_VIEW = "gcal-events-calendar"`, `class CalendarView extends ItemView` with `render()` and `refreshDetail()` (same public contract the main.ts hooks already use).
 
 View contract:
@@ -164,6 +192,8 @@ View contract:
 - **Month view:** weekday header; rows of day cells from `monthCells(occurrences(events, monthGrid), grid, 3)`: day number top-left (today = accent circle; first of a month shows "1 Dec"/"1 Jan"; days outside the anchor month are muted), all-day events as filled bars (event colour background, `--text-on-accent`-style contrast text), timed events as `dot + time + title` chips; `+N more` link switches the view to week mode on that day. Past events are faded.
 - **Colours / look:** event colour from `calendarColor(rec)` used as `var(<name>)`; all-day and timed blocks in week view use a translucent fill via `color-mix(in srgb, var(<name>) 20%, var(--background-primary))` with a solid left border in the colour, titles in `--text-normal`; month all-day bars use the solid colour. Past events: `opacity: 0.55`. `missing` events: faded + dashed border. Local events: dashed outline. Selected event: `--interactive-accent` outline. Use `--radius-s/m`, `--size-4-*` spacing, `--font-ui-*` sizes, `--background-secondary` for the toolbar and gutter, `--divider-color` for grid lines. Add `:focus-visible` rings and make events keyboard-activatable (`tabindex=0`, Enter/Space opens detail). Respect `prefers-reduced-motion` (no animations are required).
 - **Detail panel** (docked right inside the view, closable with a ✕; below the grid when the view is narrow via a CSS container/media query): title (`h3`), "When" (`whenText`), "Creator" (`person(rec.creator)`; hide the row when empty), "Organizer" (`person(rec.organizer)`; hide when empty), description (if present): `descriptionKind==="html"` → `el.appendChild(sanitizeHTMLToDom(desc))`, then post-process: every `<a>` gets `target="_blank"`, `rel="noopener noreferrer"`, and any `href` not starting with `https://`, `http://` or `mailto:` is removed; otherwise render each `textToLines` line via `createDiv({text})`/`createEl("br")` inside a `white-space: normal` container; buttons "Open in Google Calendar" (only `https://` `remote.html_link`) and "Copy ID" (`navigator.clipboard.writeText(rec.id)`, Notice `Copied <id>`); "Notes" section listing `plugin.refs.notesFor(rec.id)` as links that call `app.workspace.openLinkText(path, "", false)`, with "No notes reference this event." when none. Nothing else from the event body is shown.
+- **Tasks block** (between the buttons and "Notes"): heading "Tasks"; one row per `plugin.refs.tasksFor(rec.id)` entry showing a read-only checkbox glyph (checked = done, done text struck through with `--text-faint`), the task text, and the note path in muted small text; clicking a row opens the note at that line: `const f = app.vault.getAbstractFileByPath(path); if (f instanceof TFile) await app.workspace.getLeaf(false).openFile(f, { eState: { line: task.line } })`. Show "No tasks reference this event." when empty. Task text is inserted with `createSpan({text})` (untrusted).
+- **Task marker in the grid:** every event for which `plugin.refs.hasTasks(rec.id)` is true gets a small check-circle icon (use Obsidian's `setIcon(el, "check-circle-2")`; fall back to `"circle-check"` is NOT needed) at the right of the title in week blocks, month chips and month all-day bars, with `aria-label="Has tasks"`; open tasks vs all-done: icon uses `--text-muted` normally and `--color-green` when every linked task is done (compute from `tasksFor`). Re-render the grid when the ref index changes (the existing metadata hooks call `render()`).
 - **Empty/edge states:** no events in the range → grid still draws, no error; an event with a missing title shows "(no title)" (use `displayTitle`).
 - Delete the old filters (calendar/origin/rescheduled/duplicates), markers and the reschedule history display.
 
@@ -176,7 +206,7 @@ View contract:
 
 ---
 
-### Task 5: Version and release notes
+### Task 6: Version and release notes
 
 **Files:** Modify `manifest.json`, `package.json`, `versions.json`, `README.md`
 
