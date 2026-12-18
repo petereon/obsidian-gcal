@@ -7,7 +7,7 @@ import type { Report } from "./reconcile";
 import { displayTitle, type EventRecord, newId, type Store } from "./schema";
 import { defaultSettings, GcalSettingTab, type Settings } from "./settings";
 import { parseStore, serializeStore, StoreError } from "./store";
-import { fetchAll, formatReport, hasChanges, intervalMs, syncText, titleIndex, windowFor } from "./sync";
+import { fetchAll, formatReport, hasChanges, intervalMs, syncText, titleIndex, validYamlPath, windowFor } from "./sync";
 
 // requestUrl with throw:false; a non-JSON body becomes json: undefined. Headers never reach an error message.
 const fetchJson: FetchJson = async (url, headers) => {
@@ -19,6 +19,8 @@ const fetchJson: FetchJson = async (url, headers) => {
 
 // Every record id and merged id; `ids` may be non-array in hand-edited YAML.
 const takenIds = (events: EventRecord[]) => new Set(events.flatMap((r) => [r.id, ...(Array.isArray(r.ids) ? r.ids : [])]));
+
+const BAD_PATH = "Set a valid events file path (.yaml or .yml, relative to the vault) in settings.";
 
 const errText = (e: unknown, fallback: string) => (e instanceof GcalError ? e.message : fallback);
 
@@ -73,6 +75,13 @@ export default class GcalEventsPlugin extends Plugin {
       this.agendas().forEach((v) => v.refreshDetail());
     }));
     this.registerEvent(this.app.vault.on("rename", (f, oldPath) => {
+      // Follow the events file (or a parent folder) when it is moved, so the next sync does not create a fresh, forked store.
+      const y = this.yamlPath();
+      if (y && (y === oldPath || y.startsWith(`${oldPath}/`))) {
+        this.settings.yamlPath = f.path + y.slice(oldPath.length);
+        void this.saveSettings();
+        void this.loadStore();
+      }
       if (f instanceof TFile && f.extension === "md") this.refs.renameNote(oldPath, f.path);
       this.agendas().forEach((v) => v.refreshDetail());
     }));
@@ -115,13 +124,17 @@ export default class GcalEventsPlugin extends Plugin {
     return this.store.events;
   }
 
-  private yamlPath() {
-    return normalizePath(this.settings.yamlPath);
+  // undefined = invalid setting; callers write nothing. normalizePath only after validation, so it cannot hide a bad path.
+  private yamlPath(): string | undefined {
+    const p = validYamlPath(this.settings.yamlPath.trim());
+    return p && normalizePath(p);
   }
 
   // Keeps the last good store if the file is unreadable.
   async loadStore() {
-    const f = this.app.vault.getAbstractFileByPath(this.yamlPath());
+    const path = this.yamlPath();
+    if (!path) return void new Notice(BAD_PATH);
+    const f = this.app.vault.getAbstractFileByPath(path);
     if (!(f instanceof TFile)) return;
     try {
       this.store = parseStore(await this.app.vault.cachedRead(f));
@@ -164,8 +177,14 @@ export default class GcalEventsPlugin extends Plugin {
   // meanwhile is kept. On StoreError, or an unparsable date in any record, nothing is written.
   private async editStore(what: string, mutate: (s: Store) => void): Promise<boolean> {
     const path = this.yamlPath();
+    if (!path) {
+      new Notice(BAD_PATH);
+      return false;
+    }
     try {
-      await this.app.vault.process(await this.ensureFile(path), (text) => {
+      const file = await this.ensureFile(path);
+      if (!file) return false;
+      await this.app.vault.process(file, (text) => {
         const store = parseStore(text);
         mutate(store);
         try {
@@ -217,30 +236,33 @@ export default class GcalEventsPlugin extends Plugin {
     if (this.syncing) return silent ? undefined : void new Notice("Calendar sync already running.");
     const s = this.settings;
     if (!s.gcloudPath || !s.quotaProject) return silent ? undefined : void new Notice("Set the gcloud path and quota project in the plugin settings.");
+    const path = this.yamlPath();
+    if (!path) return silent ? undefined : void new Notice(BAD_PATH);
     this.syncing = true;
     try {
       const now = new Date();
-      const win = windowFor(now, s.pastDays, s.futureDays);
-      let fetched;
+      let fetched, win;
       try {
+        win = windowFor(now, s.pastDays, s.futureDays); // RangeError on non-numeric days from a hand-edited data.json
         const headers = authHeaders(await getToken(s.gcloudPath), s.quotaProject); // token lives only here
         fetched = await fetchAll(fetchJson, headers, s.calendarIds, win, (m) => new Notice(m));
       } catch (e) {
         return void new Notice(errText(e, "Calendar sync failed: could not reach Google Calendar."));
       }
 
-      const path = this.yamlPath();
       let report: Report | undefined;
       try {
-        await this.app.vault.process(await this.ensureFile(path), (text) => {
+        const file = await this.ensureFile(path);
+        if (!file) return;
+        await this.app.vault.process(file, (text) => {
           const r = syncText(text, fetched, { now: now.toISOString(), windowStart: win.timeMin, windowEnd: win.timeMax });
           report = r.report;
           return r.text;
         });
       } catch (e) {
         if (e instanceof StoreError) return void new Notice(`Calendar sync aborted; ${path} left unchanged: ${e.message}`);
-        console.error(e); // vault error; the token is not in scope here
-        return void new Notice(`Calendar sync could not write ${path}.`);
+        if (!(e instanceof GcalError)) console.error(e); // internal/vault error; the token is not in scope here
+        return void new Notice(`Calendar sync failed (see console); ${path} unchanged.`);
       }
       await this.loadStore();
       if (report && !(silent && !hasChanges(report))) new Notice(formatReport(report, (id) => this.title(id) ?? id));
@@ -249,9 +271,14 @@ export default class GcalEventsPlugin extends Plugin {
     }
   }
 
-  private async ensureFile(path: string): Promise<TFile> {
+  // Creates the file on first use. If it is gone while remote records are in memory (moved or deleted outside a
+  // rename we saw), creating a fresh one would fork the store and orphan every note reference: refuse instead.
+  private async ensureFile(path: string): Promise<TFile | undefined> {
     const f = this.app.vault.getAbstractFileByPath(path);
     if (f instanceof TFile) return f;
+    if (this.store.events.some((r) => r.remote)) {
+      return void new Notice(`Events file not found at ${path} (moved or deleted?). Fix the path in settings; nothing was written.`);
+    }
     const dir = path.split("/").slice(0, -1).join("/");
     if (dir && !this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir);
     return this.app.vault.create(path, "");

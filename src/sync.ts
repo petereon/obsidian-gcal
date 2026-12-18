@@ -73,3 +73,11 @@ export async function fetchAll(
   }
   return out;
 }
+
+// Events-file path from settings, or undefined unless it is a vault-relative .yaml/.yml path with no
+// empty, "." or ".." segment and no backslash. Nothing is normalised: a bad path is rejected, never rewritten.
+export function validYamlPath(p: string): string | undefined {
+  const segs = p.split("/");
+  if (p.includes("\\") || segs.some((s) => !s.trim() || s === "." || s === "..")) return undefined;
+  return /\.ya?ml$/i.test(p) ? p : undefined;
+}

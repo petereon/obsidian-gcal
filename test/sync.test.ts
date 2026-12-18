@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fetchAll, formatReport, hasChanges, intervalMs, syncText, titleIndex, windowFor } from "../src/sync";
+import { fetchAll, formatReport, hasChanges, intervalMs, syncText, titleIndex, validYamlPath, windowFor } from "../src/sync";
 import { parseStore, serializeStore, StoreError } from "../src/store";
 import { GcalError, type FetchJson } from "../src/gcal";
 import type { EventRecord } from "../src/schema";
@@ -155,5 +155,17 @@ describe("hasChanges", () => {
   });
   test("true when anything was added, rescheduled, cancelled or went missing", () => {
     for (const k of ["added", "rescheduled", "cancelled", "missing"] as const) expect(hasChanges({ ...empty, [k]: ["evt-aaaaaaaa"] })).toBe(true);
+  });
+});
+
+describe("validYamlPath", () => {
+  test("accepts relative .yaml/.yml paths", () => {
+    for (const p of ["Calendar/events.yaml", "events.yml", "A/b.YAML"]) expect(validYamlPath(p)).toBe(p);
+  });
+
+  test("rejects empty, absolute, traversal, wrong extension, backslash, empty segment, partial", () => {
+    for (const p of ["", "   ", "/", "../x.yaml", "a/../b.yaml", "a/b.md", "a/b", "/abs.yaml", "a\\b.yaml", "a//b.yaml", "Calendar/ev"]) {
+      expect(validYamlPath(p)).toBeUndefined();
+    }
   });
 });

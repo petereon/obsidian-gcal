@@ -1,5 +1,6 @@
 import { type App, Notice, PluginSettingTab, Setting } from "obsidian";
 import { detectGcloud, GcalError } from "./gcal";
+import { validYamlPath } from "./sync";
 import type GcalEventsPlugin from "./main";
 
 export interface Settings {
@@ -60,8 +61,12 @@ export class GcalSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName("Quota project").setDesc("Sent as X-Goog-User-Project.")
       .addText((t) => t.setValue(s.quotaProject).onChange(async (v) => { s.quotaProject = v.trim(); await save(); }));
 
-    new Setting(containerEl).setName("Events file").setDesc("Vault path of the YAML store.")
-      .addText((t) => t.setValue(s.yamlPath).onChange(async (v) => { s.yamlPath = v.trim(); await save(); }));
+    new Setting(containerEl).setName("Events file")
+      .setDesc("Vault-relative path ending in .yaml or .yml (no leading /, no .. or empty segments). Invalid paths are never written.")
+      .addText((t) => t.setValue(s.yamlPath).onChange(async (v) => {
+        s.yamlPath = v.trim(); await save();
+        if (validYamlPath(s.yamlPath)) void this.plugin.loadStore();
+      }));
 
     const num = (name: string, key: "pastDays" | "futureDays" | "syncIntervalMinutes", desc: string) =>
       new Setting(containerEl).setName(name).setDesc(desc).addText((t) => {
