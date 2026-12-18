@@ -20,6 +20,7 @@ export function reconcile(input: Store, fetched: FetchedCalendar[], opts: Opts):
   // Canonical preference: owner, then primary calendar, then whoever was seen first (ties keep the incumbent).
   // Google reports primary as owner too, so primary only breaks ties within a role tier.
   const rank = (cal: string, role?: string) => (role === "owner" ? 0 : 2) + (primary.get(cal) ? 0 : 1);
+  const seen = new Set<string>(); // record ids matched by any payload this run
 
   for (const fc of fetched) {
     for (const raw of fc.events) {
@@ -28,32 +29,54 @@ export function reconcile(input: Store, fetched: FetchedCalendar[], opts: Opts):
       // ponytail: linear scan per event, O(events × records); index by ref/key if stores grow past a few thousand.
       const hits = store.events.filter((r) => r.remote && (hasRef(r.remote, fc.calendarId, g.id) || recordKey(r.remote) === key));
 
-      if (g.status === "cancelled") continue; // no record → skip; existing record → Task 3
+      if (g.status === "cancelled") {
+        if (!hits.length) continue; // tombstone for an unknown event → skip
+        const r = merge(store, hits); seen.add(r.id);
+        const cur = r.remote!;
+        // Only the canonical copy changes the record; slim payloads leave the body untouched.
+        if (cur.calendar_id === fc.calendarId && cur.id === g.id) {
+          cur.synced_at = opts.now;
+          if (cur.state !== "cancelled") { cur.state = "cancelled"; report.cancelled.push(r.id); }
+        }
+        continue;
+      }
 
       const { body, remote } = splitGoogleEvent(g, { calendarId: fc.calendarId, accessRole: fc.accessRole, calendarTimeZone: fc.timeZone, now: opts.now });
       if (!hits.length) {
-        const id = newId(taken); taken.add(id);
+        const id = newId(taken); taken.add(id); seen.add(id);
         store.events.push({ id, ids: [], tags: [], notes: "", reschedules: [], ...body, remote });
         report.added.push(id);
         continue;
       }
 
-      const r = merge(store, hits);
+      const r = merge(store, hits); seen.add(r.id);
       const cur = r.remote!;
       if (cur.calendar_id === fc.calendarId && cur.id === g.id) {
-        if (cur.etag === remote.etag) cur.synced_at = opts.now;
-        else replace(store, r, body, remote);
+        if (cur.etag === remote.etag) { cur.synced_at = opts.now; cur.state = "active"; }
+        else replace(store, r, body, remote, report, opts.now);
       } else if (rank(fc.calendarId, fc.accessRole) < rank(cur.calendar_id, cur.access_role)) {
         // Better copy: promote it, demote the old canonical into also_in.
         cur.also_in = [{ calendar_id: cur.calendar_id, id: cur.id, etag: cur.etag },
           ...cur.also_in.filter((a) => !(a.calendar_id === fc.calendarId && a.id === g.id))];
-        replace(store, r, body, remote);
+        replace(store, r, body, remote, report, opts.now);
       } else {
         const a = cur.also_in.find((x) => x.calendar_id === fc.calendarId && x.id === g.id);
         if (a) a.etag = remote.etag;
         else cur.also_in.push({ calendar_id: fc.calendarId, id: g.id, etag: remote.etag });
       }
     }
+  }
+
+  const ok = new Set(fetched.filter((f) => f.ok).map((f) => f.calendarId));
+  const [from, to] = [Date.parse(opts.windowStart), Date.parse(opts.windowEnd)];
+  for (const r of store.events) {
+    const rem = r.remote;
+    if (!rem || rem.state !== "active" || seen.has(r.id)) continue; // cancelled stays cancelled; missing already reported
+    const i = instant(r.start as GTime);
+    const t = i === undefined ? NaN : Date.parse(i.startsWith("date:") ? i.slice(5) : i); // all-day → 00:00Z
+    if (!(t >= from && t <= to)) continue;
+    if (![rem.calendar_id, ...rem.also_in.map((a) => a.calendar_id)].every((c) => ok.has(c))) continue;
+    rem.state = "missing"; report.missing.push(r.id);
   }
 
   const active = store.events.filter((r) => r.remote?.state === "active" && r.summary !== undefined);
@@ -83,7 +106,12 @@ function merge(store: Store, hits: EventRecord[]): EventRecord {
 }
 
 // Overwrite a record from Google; only the envelope and first_seen_at/also_in survive.
-function replace(store: Store, r: EventRecord, body: Record<string, unknown>, remote: Remote) {
+function replace(store: Store, r: EventRecord, body: Record<string, unknown>, remote: Remote, report: Report, now: string) {
+  const [os, oe, ns, ne] = [r.start, r.end, body.start, body.end] as (GTime | undefined)[];
+  if (ns && (instant(os) !== instant(ns) || instant(oe) !== instant(ne))) {
+    r.reschedules.push({ at: now, from: { start: os, end: oe }, to: structuredClone({ start: ns, end: ne }) }); // no shared objects → no YAML anchors
+    if (!report.rescheduled.includes(r.id)) report.rescheduled.push(r.id);
+  }
   const next: EventRecord = {
     ...body, id: r.id, ids: r.ids, tags: r.tags, notes: r.notes, reschedules: r.reschedules,
     remote: { ...remote, first_seen_at: r.remote!.first_seen_at, also_in: r.remote!.also_in },
