@@ -49,7 +49,7 @@ export class CalendarView extends ItemView {
   private scrollEl?: HTMLElement;
   private gridEl?: HTMLElement;
   private cols: HTMLElement[] = [];
-  private titleEl!: HTMLElement;
+  private headingEl!: HTMLElement; // not titleEl: View already has one, and a class field would overwrite it with undefined
   private prevBtn!: HTMLElement;
   private nextBtn!: HTMLElement;
   private modeSel!: HTMLSelectElement;
@@ -100,7 +100,7 @@ export class CalendarView extends ItemView {
     };
     this.prevBtn = step(-1, "chevron-left");
     this.nextBtn = step(1, "chevron-right");
-    this.titleEl = bar.createDiv({ cls: "gcal-cal-title", attr: { "aria-live": "polite" } });
+    this.headingEl = bar.createDiv({ cls: "gcal-cal-title", attr: { "aria-live": "polite" } });
     this.modeSel = bar.createEl("select", { cls: "dropdown gcal-cal-mode", attr: { "aria-label": "View" } });
     this.modeSel.createEl("option", { value: "week", text: "Week" });
     this.modeSel.createEl("option", { value: "month", text: "Month" });
@@ -140,7 +140,7 @@ export class CalendarView extends ItemView {
     this.today = ymd(new Date());
 
     const kind = this.mode === "week" ? "week" : "month";
-    this.titleEl.setText(toolbarTitle(this.mode, this.anchor));
+    this.headingEl.setText(toolbarTitle(this.mode, this.anchor));
     this.modeSel.value = this.mode;
     this.prevBtn.setAttribute("aria-label", `Previous ${kind}`);
     this.nextBtn.setAttribute("aria-label", `Next ${kind}`);
