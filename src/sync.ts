@@ -35,6 +35,17 @@ export const intervalMs = (minutes: number) =>
 // Fetch and reconcile window of one range: local midnight of `from` to local midnight of the exclusive `to`.
 export const windowForRange = (r: Range): { timeMin: string; timeMax: string } => rangeInstants(r);
 
+// One-time settings migration. Data saved before settingsVersion 2 had a default interval of 0 (off): move it to 5.
+// A version-2 value of 0 is the user's choice and stays. Non-object data yields {} so the defaults apply.
+export function migrateSettings(data: unknown): { data: Record<string, unknown>; changed: boolean } {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return { data: {}, changed: false };
+  const d = { ...(data as Record<string, unknown>) };
+  if (d.settingsVersion !== undefined) return { data: d, changed: false };
+  if (!d.syncIntervalMinutes) d.syncIntervalMinutes = 5;
+  d.settingsVersion = 2;
+  return { data: d, changed: true };
+}
+
 // id (and every merged id) → display title. `ids` may be non-array in hand-edited YAML.
 export function titleIndex(store: Store): Map<string, string> {
   const m = new Map<string, string>();

@@ -7,7 +7,7 @@ import type { Report } from "./reconcile";
 import { displayTitle, type EventRecord, newId, type Store } from "./schema";
 import { defaultSettings, GcalSettingTab, type Settings } from "./settings";
 import { parseStore, serializeStore, StoreError } from "./store";
-import { fetchAll, formatReport, hasChanges, intervalMs, syncText, titleIndex, validYamlPath, windowForRange } from "./sync";
+import { fetchAll, formatReport, hasChanges, intervalMs, syncText, titleIndex, migrateSettings, validYamlPath, windowForRange } from "./sync";
 import { drain, type LoadState, type SyncResult } from "./loader";
 import { addDays, mergeRanges, type Range, weekRange, withMargin, ymd } from "./range";
 
@@ -41,7 +41,9 @@ export default class GcalEventsPlugin extends Plugin {
   private startupTimer?: number;
 
   async onload() {
-    this.settings = { ...defaultSettings(), ...(await this.loadData()) };
+    const { data, changed } = migrateSettings(await this.loadData());
+    this.settings = { ...defaultSettings(), ...data };
+    if (changed) await this.saveSettings();
     this.addSettingTab(new GcalSettingTab(this.app, this));
     this.addCommand({ id: "sync-now", name: "Sync now", callback: () => this.sync() });
     this.scheduleSync();

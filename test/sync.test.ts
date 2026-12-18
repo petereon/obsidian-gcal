@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fetchAll, formatReport, hasChanges, intervalMs, syncText, titleIndex, validYamlPath, windowForRange } from "../src/sync";
+import { fetchAll, formatReport, hasChanges, intervalMs, syncText, titleIndex, migrateSettings, validYamlPath, windowForRange } from "../src/sync";
 import { parseStore, serializeStore, StoreError } from "../src/store";
 import { GcalError, type FetchJson } from "../src/gcal";
 import type { EventRecord } from "../src/schema";
@@ -167,5 +167,21 @@ describe("validYamlPath", () => {
     for (const p of ["", "   ", "/", "../x.yaml", "a/../b.yaml", "a/b.md", "a/b", "/abs.yaml", "a\\b.yaml", "a//b.yaml", "Calendar/ev"]) {
       expect(validYamlPath(p)).toBeUndefined();
     }
+  });
+});
+
+describe("migrateSettings", () => {
+  test("no version + interval 0 or missing → 5 and version 2, changed", () => {
+    expect(migrateSettings({ syncIntervalMinutes: 0, yamlPath: "x.yaml" })).toEqual({ data: { syncIntervalMinutes: 5, yamlPath: "x.yaml", settingsVersion: 2 }, changed: true });
+    expect(migrateSettings({ yamlPath: "x.yaml" })).toEqual({ data: { syncIntervalMinutes: 5, yamlPath: "x.yaml", settingsVersion: 2 }, changed: true });
+  });
+  test("no version + interval 15 → interval kept, version 2", () => {
+    expect(migrateSettings({ syncIntervalMinutes: 15 })).toEqual({ data: { syncIntervalMinutes: 15, settingsVersion: 2 }, changed: true });
+  });
+  test("version 2 + interval 0 stays 0 (user choice), unchanged", () => {
+    expect(migrateSettings({ settingsVersion: 2, syncIntervalMinutes: 0 })).toEqual({ data: { settingsVersion: 2, syncIntervalMinutes: 0 }, changed: false });
+  });
+  test("junk or no data → empty (defaults apply), unchanged", () => {
+    for (const junk of [null, undefined, "junk", 5, [1, 2]]) expect(migrateSettings(junk)).toEqual({ data: {}, changed: false });
   });
 });

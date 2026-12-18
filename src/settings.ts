@@ -10,6 +10,7 @@ export interface Settings {
   yamlPath: string;
   syncOnStartup: boolean;
   syncIntervalMinutes: number;
+  settingsVersion: number;
 }
 
 export const defaultSettings = (): Settings => ({
@@ -19,6 +20,7 @@ export const defaultSettings = (): Settings => ({
   yamlPath: "Calendar/events.yaml",
   syncOnStartup: true,
   syncIntervalMinutes: 5,
+  settingsVersion: 2, // fresh installs need no migration (see migrateSettings)
 });
 
 const SETUP = [
