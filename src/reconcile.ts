@@ -75,7 +75,7 @@ export function reconcile(input: Store, fetched: FetchedCalendar[], opts: Opts):
     if (!rem || rem.state !== "active" || seen.has(r.id)) continue; // cancelled stays cancelled; missing already reported
     const i = instant(r.start as GTime);
     const t = i === undefined ? NaN : Date.parse(i.startsWith("date:") ? i.slice(5) : i); // all-day → 00:00Z
-    if (!(t >= from && t <= to)) continue;
+    if (!(t >= from && t < to)) continue; // timeMax is exclusive
     if (![rem.calendar_id, ...rem.also_in.map((a) => a.calendar_id)].every((c) => ok.has(c))) continue;
     rem.state = "missing"; report.missing.push(r.id);
   }

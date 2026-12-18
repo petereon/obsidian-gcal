@@ -70,3 +70,14 @@ test("missing record seen again only via also_in copy → active", () => {
   const r = reconcile(m,[cal("own",[]),cal("rdr",[gev({id:"b"})],{accessRole:"reader"})],OPTS);
   expect(r.store.events[0].remote!.state).toBe("active"); expect(r.report.missing).toEqual([]);
 });
+
+test("window end is exclusive (as Google's timeMax): event starting exactly at windowEnd is not marked missing", () => {
+  const r = reconcile(s0, [cal("c1", [])], { ...OPTS, windowStart: "2026-12-14T00:00:00Z", windowEnd: "2026-12-21T09:00:00Z" });
+  expect(r.report.missing).toEqual([]);
+  expect(r.store.events[0].remote?.state).toBe("active");
+});
+
+test("window start is inclusive: event starting exactly at windowStart and absent is marked missing", () => {
+  const r = reconcile(s0, [cal("c1", [])], { ...OPTS, windowStart: "2026-12-21T09:00:00Z", windowEnd: "2026-12-28T00:00:00Z" });
+  expect(r.report.missing).toEqual([r.store.events[0].id]);
+});
