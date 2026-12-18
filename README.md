@@ -9,6 +9,15 @@ Syncs Google Calendar into one YAML file in your vault, shows it as a week or mo
 
 Desktop only (`isDesktopOnly: true`, Obsidian 1.4.0 or newer). Sync runs the `gcloud` command line tool to get an access token, which needs Node and a local process; that does not exist on mobile.
 
+## Changes in 0.2.0
+
+- New week and month calendar views with a detail panel: title, when, creator, organizer, description (HTML rendered safely), Copy ID, Open in Google Calendar, Tasks and Notes.
+- Checkbox tasks linked to events: a line with `[event:: evt-…]`, or every checkbox in a note whose `event`/`events` property references the event. They are listed in the detail panel, and an event with tasks shows a task icon in the grid.
+- Only a window around the visible range (visible days ± 14 days) is fetched, loaded lazily as you navigate.
+- Events are refreshed every 5 minutes (new default). Installs that had the interval at 0 are moved to 5 once; set it to 0 again to turn it off.
+- Removed the settings `pastDays` and `futureDays`; old values are ignored.
+- Removed the agenda's reschedule and duplicate UI (filters, history, markers). The store still records reschedules, and sync notices still count them and possible duplicates.
+
 ## Install
 
 Copy `main.js`, `manifest.json` and `styles.css` from a release into `<vault>/.obsidian/plugins/gcal-events/` and enable the plugin. To build from source: `bun install && bun run build`.
@@ -72,7 +81,7 @@ Command palette names are prefixed with "Google Calendar Events:".
 A week (Monday first) or month grid, picked with the **Week/Month** selector. **Today** jumps to the current date; **‹** and **›** step one week or one month. Only the visible days ± 14 days are fetched (see above), and the interval sync re-fetches those ranges every **Sync interval** minutes (5 by default). Times are shown in your computer's time zone.
 
 - **Week:** a header with weekday and date, a row of all-day events as bars spanning their days, and an hour grid (00:00 to 24:00, hour labels in the left gutter) with timed events placed by start and end. Overlapping events sit side by side. A red line marks the current time in today's column and moves every minute. The grid opens scrolled to the earliest timed event of the week, or to 07:00 when there is none.
-- **Month:** 5 or 6 week rows. All-day events are tinted bars with a coloured left edge (one per covered day); timed events show a coloured dot, the start time and the title. A day shows at most 3 events; **+N more** opens the week of that day.
+- **Month:** 4 to 6 week rows. All-day events are tinted bars with a coloured left edge (one per covered day); timed events show a coloured dot, the start time and the title. A day shows at most 3 events; **+N more** opens the week of that day.
 - **Look:** each calendar gets one colour of the theme palette (picked from its calendar ID); local events are green with a dashed outline. Past events are faded. Events Google no longer returns inside a synced range (`missing`) are faded with a dashed border. Cancelled events are not shown. Today's date is a filled accent circle. All colours come from the active Obsidian theme, so light, dark and custom themes apply.
 - **Detail panel:** click an event, or focus it with Tab and press Enter or Space. The panel opens at the right of the grid (below it when the pane is narrow) and closes with **✕**. It shows only the title (`(no title)` when there is none), **When**, **Creator**, **Organizer** (each hidden when empty), the description, **Open in Google Calendar** (remote events with an `https` link), **Copy ID**, **Tasks** and **Notes**. An HTML description is sanitized: images, frames, scripts, styles and forms are removed, links open in your browser, and only `http`, `https` and `mailto` links stay clickable. A plain-text description keeps its line breaks.
 - **Tasks:** the checkbox tasks linked to the event (see [Referencing events](#referencing-events)), each with its done state, text and note. Clicking one opens the note at that line.
