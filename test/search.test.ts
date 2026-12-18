@@ -15,12 +15,26 @@ test("records without summary or start don't crash ranking", () => {
   expect(rankEvents([{ id: "evt-aaaaaaaa" } as any], "", new Date()).length).toBe(1);
 });
 
-test("location matches; all-day and ties; no-start last", () => {
+test("location matches", () => {
+  const rs = [{ id: "evt-aaaaaaaa", summary: "B", location: "Room Foo" }, { id: "evt-bbbbbbbb", summary: "Foo" }, { id: "evt-cccccccc", summary: "Bar" }] as any[];
+  expect(rankEvents(rs, "room foo", new Date()).map((r) => r.id)).toEqual(["evt-aaaaaaaa"]);
+});
+
+test("all-day start is midnight UTC of its date, not no-start or far away", () => {
+  const rs = [
+    { id: "evt-zzzzzzzz", summary: "A", start: { date: "2026-12-19" } },
+    { id: "evt-aaaaaaaa", summary: "B", start: { dateTime: "2026-12-20T00:00:00Z" } },
+    { id: "evt-bbbbbbbb", summary: "C" },
+  ] as any[];
+  expect(rankEvents(rs, "", new Date("2026-12-19T00:00:00Z")).map((r) => r.id)).toEqual(["evt-zzzzzzzz", "evt-aaaaaaaa", "evt-bbbbbbbb"]);
+});
+
+test("equal distance ties by id; no-start last", () => {
   const rs = [
     { id: "evt-dddddddd" },
-    { id: "evt-bbbbbbbb", summary: "A", start: { date: "2026-12-19" } },
-    { id: "evt-aaaaaaaa", summary: "B", location: "Room Foo", start: { dateTime: "2026-12-19T00:00:00Z" } },
+    { id: "evt-cccccccc", summary: "x", start: { dateTime: "2026-12-20T00:00:00Z" } },
+    { id: "evt-bbbbbbbb", summary: "x", start: { dateTime: "2026-12-18T00:00:00Z" } },
+    { id: "evt-aaaaaaaa", summary: "x", start: { dateTime: "2026-12-19T00:00:00Z" } },
   ] as any[];
-  expect(rankEvents(rs, "", new Date("2026-12-19T00:00:00Z")).map((r) => r.id)).toEqual(["evt-aaaaaaaa", "evt-bbbbbbbb", "evt-dddddddd"]);
-  expect(rankEvents(rs, "foo", new Date()).map((r) => r.id)).toEqual(["evt-aaaaaaaa"]);
+  expect(rankEvents(rs, "", new Date("2026-12-19T00:00:00Z")).map((r) => r.id)).toEqual(["evt-aaaaaaaa", "evt-bbbbbbbb", "evt-cccccccc", "evt-dddddddd"]);
 });

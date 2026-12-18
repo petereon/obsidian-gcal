@@ -103,8 +103,9 @@ export default class GcalEventsPlugin extends Plugin {
   // Initial backlink pass; metadataCache "changed" keeps it current afterwards.
   private async indexNotes() {
     await Promise.all(this.app.vault.getMarkdownFiles().map(async (f) => {
-      const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
-      this.refs.setNote(f.path, [...new Set([...frontmatterRefs(fm), ...parseInlineRefs(await this.app.vault.cachedRead(f))])]);
+      const body = await this.app.vault.cachedRead(f);
+      // read the cache after the await so a "changed" event that fired meanwhile is not overwritten with stale frontmatter
+      this.refs.setNote(f.path, [...new Set([...frontmatterRefs(this.app.metadataCache.getFileCache(f)?.frontmatter), ...parseInlineRefs(body)])]);
     }));
   }
 
