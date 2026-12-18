@@ -80,3 +80,9 @@ test("refresh picks up newly resolvable ids", () => {
   expect(idx.dangling()).toEqual([]);
   expect(idx.notesFor("evt-aaaaaaaa")).toEqual(["n.md"]);
 });
+
+test("CRLF line endings: fences with and without info strings are stripped", () => {
+  expect(parseInlineRefs("```\r\n[event:: evt-aaaaaaaa]\r\n```\r\n[event:: evt-bbbbbbbb]")).toEqual(["evt-bbbbbbbb"]);
+  expect(parseInlineRefs("```js\r\n[event:: evt-aaaaaaaa]\r\n```\r\n[event:: evt-bbbbbbbb]")).toEqual(["evt-bbbbbbbb"]);
+  expect(parseInlineRefs("~~~md\r\n[event:: evt-aaaaaaaa]\r\n~~~\r\n[event:: evt-bbbbbbbb]")).toEqual(["evt-bbbbbbbb"]);
+});

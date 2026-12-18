@@ -7,7 +7,7 @@ const CODE_SPAN = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g;
 function stripCode(text: string): string {
   const out: string[] = [];
   let fence: string | null = null; // the opening run, e.g. "```" or "~~~~"
-  for (const line of text.split("\n")) {
+  for (const line of text.split(/\r?\n/)) {
     if (fence) {
       const close = line.match(/^ {0,3}(`+|~+)\s*$/);
       if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null;
