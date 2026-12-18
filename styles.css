@@ -30,9 +30,73 @@
   text-overflow: ellipsis;
 }
 
+/* Sync status and button (right of the title, before Week/Month). The text truncates; the button keeps its size. */
+.gcal-cal .gcal-cal-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 22em;
+  display: flex;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+.gcal-cal .gcal-cal-status > span,
+.gcal-cal .gcal-cal-status-btn {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gcal-cal .gcal-cal-status-btn {
+  display: block;
+  height: auto;
+  padding: var(--size-2-1) var(--size-2-3);
+  background: none;
+  box-shadow: none;
+  border: none;
+  color: inherit;
+  font-size: inherit;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+.gcal-cal .gcal-cal-status-btn:hover { background: var(--background-modifier-hover); }
+.gcal-cal .gcal-cal-status.is-error { color: var(--text-error); }
+.gcal-cal .gcal-cal-status.is-setup { color: var(--text-accent); }
+.gcal-cal .gcal-cal-sync { flex: none; }
+.gcal-cal .gcal-cal-sync:disabled { cursor: default; opacity: 1; }
+.gcal-cal .gcal-cal-sync.is-syncing svg { animation: gcal-spin 1s linear infinite; }
+@keyframes gcal-spin { to { transform: rotate(360deg); } }
+.gcal-cal .gcal-cal-toolbar button:focus-visible,
+.gcal-cal .gcal-cal-empty-box button:focus-visible { box-shadow: 0 0 0 2px var(--background-modifier-border-focus); }
+
+/* Empty state: centred over the grid area (.gcal-cal-main is position: relative); only the message box takes clicks */
+.gcal-cal .gcal-cal-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--size-4-4);
+  pointer-events: none;
+}
+.gcal-cal .gcal-cal-empty-box {
+  pointer-events: auto;
+  max-width: 28em;
+  padding: var(--size-4-3) var(--size-4-4);
+  text-align: center;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-s);
+  overflow-wrap: anywhere;
+}
+.gcal-cal .gcal-cal-empty-box p { margin: 0 0 var(--size-4-2); }
+.gcal-cal .gcal-cal-empty-box p.gcal-cal-empty-loading { margin: 0; color: var(--text-muted); }
+.gcal-cal .gcal-cal-empty-title { font-weight: var(--font-semibold); color: var(--text-error); }
+.gcal-cal .gcal-cal-empty-detail { color: var(--text-muted); font-size: var(--font-ui-small); user-select: text; }
+
 /* Body: grid on the left, detail docked right (stacked below when narrow) */
 .gcal-cal .gcal-cal-body { flex: 1 1 auto; min-height: 0; display: flex; }
-.gcal-cal .gcal-cal-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.gcal-cal .gcal-cal-main { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .gcal-cal .gcal-cal-detail {
   display: none;
   flex: none;

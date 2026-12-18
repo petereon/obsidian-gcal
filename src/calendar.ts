@@ -1,5 +1,6 @@
 import { ItemView, Notice, sanitizeHTMLToDom, setIcon, TFile, type WorkspaceLeaf } from "obsidian";
 import { hm, isPast, keepAttr, type Mode, nowLine, scrollMinute, shiftAnchor, STRIP_TAGS, taskState, type TaskState, toolbarTitle, visibleRange } from "./calview";
+import { SETUP_NEEDED, statusAction, statusText } from "./humanize";
 import { descriptionKind, person, textToLines, whenText } from "./format";
 import { calendarColor, monthCells, occurrences, packDay, weekAllDay } from "./layout";
 import type GcalEventsPlugin from "./main";
@@ -53,6 +54,10 @@ export class CalendarView extends ItemView {
   private prevBtn!: HTMLElement;
   private nextBtn!: HTMLElement;
   private modeSel!: HTMLSelectElement;
+  private gcalSyncBtn?: HTMLButtonElement;
+  private gcalStatusEl?: HTMLElement;
+  private gcalStatusKey = ""; // text|action|tooltip last drawn: the status is rebuilt only when it changes (keeps focus)
+  private gcalEmptyKey = ""; // empty-state message last drawn ("" = none); a status change redraws only when it differs
 
   constructor(leaf: WorkspaceLeaf, private plugin: GcalEventsPlugin) {
     super(leaf);
@@ -72,6 +77,7 @@ export class CalendarView extends ItemView {
     this.plugin.onLoadedChange = this.plugin.renderCalendars;
     this.registerInterval(window.setInterval(() => this.tick(), 60_000));
     this.navigate();
+    this.gcalShowStatus();
   }
 
   async onClose() {
@@ -101,6 +107,10 @@ export class CalendarView extends ItemView {
     this.prevBtn = step(-1, "chevron-left");
     this.nextBtn = step(1, "chevron-right");
     this.gcalTitleEl = bar.createDiv({ cls: "gcal-cal-title", attr: { "aria-live": "polite" } });
+    this.gcalStatusEl = bar.createDiv({ cls: "gcal-cal-status", attr: { "aria-live": "polite" } });
+    this.gcalSyncBtn = bar.createEl("button", { cls: "clickable-icon gcal-cal-sync", attr: { "aria-label": "Sync now" } });
+    setIcon(this.gcalSyncBtn, "refresh-cw");
+    this.gcalSyncBtn.onclick = () => this.plugin.gcalSyncVisible(visibleRange(this.mode, this.anchor));
     this.modeSel = bar.createEl("select", { cls: "dropdown gcal-cal-mode", attr: { "aria-label": "View" } });
     this.modeSel.createEl("option", { value: "week", text: "Week" });
     this.modeSel.createEl("option", { value: "month", text: "Month" });
@@ -120,6 +130,74 @@ export class CalendarView extends ItemView {
   private tick() {
     if (ymd(new Date()) !== this.today) this.render(); // midnight: today circle, past fading, now-line column
     else this.placeNow();
+    this.gcalShowStatus(); // "Synced 5 min ago" ages with the same minute tick
+  }
+
+  /** Plugin settings changed to a complete config: fetch what this view shows (only the parts not loaded yet). */
+  gcalReload() {
+    this.plugin.ensureLoaded(visibleRange(this.mode, this.anchor));
+  }
+
+  private gcalRun(action: "settings" | "retry" | undefined) {
+    if (action === "settings") this.plugin.gcalOpenSettings();
+    else if (action === "retry") this.plugin.gcalSyncVisible(visibleRange(this.mode, this.anchor));
+  }
+
+  /** Toolbar sync button and status text from plugin.gcalSyncStatus; called on every status change and each minute. */
+  gcalShowStatus() {
+    const btn = this.gcalSyncBtn, el = this.gcalStatusEl;
+    if (!btn || !el) return;
+    const s = this.plugin.gcalSyncStatus;
+    const syncing = s.phase === "syncing";
+    btn.toggleClass("is-syncing", syncing);
+    btn.disabled = syncing || s.phase === "loading";
+    btn.setAttribute("aria-busy", String(syncing));
+    const text = statusText(s, Date.now()), action = statusAction(s), tip = s.phase === "setup" || s.phase === "error" ? s.error?.detail ?? "" : "";
+    const key = `${text}|${action}|${tip}`;
+    if (key !== this.gcalStatusKey) {
+      this.gcalStatusKey = key;
+      el.empty();
+      el.toggleClass("is-error", s.phase === "error");
+      el.toggleClass("is-setup", s.phase === "setup");
+      const node = action ? el.createEl("button", { cls: "gcal-cal-status-btn", text }) : el.createSpan({ text });
+      if (tip) node.setAttribute("title", tip);
+      if (action) node.onclick = () => this.gcalRun(action);
+    }
+    if (this.gcalEmptyFor() !== this.gcalEmptyKey) this.render();
+  }
+
+  // Key of the empty-state message for the visible range, "" when none: no events shown and setup needed, a failed sync,
+  // nothing synced yet this session, or a sync running while these days have not been fetched yet ("Loading events…").
+  private gcalEmptyFor(): string {
+    const s = this.plugin.gcalSyncStatus;
+    const visible = visibleRange(this.mode, this.anchor);
+    const kind = s.phase === "setup" || s.phase === "error" ? s.phase
+      : s.phase === "idle" && s.lastOkAt === undefined ? "never"
+      : s.phase === "syncing" && missingParts(this.plugin.loaded, visible).length ? "syncing" : "";
+    if (!kind || occurrences(this.plugin.events(), visible).length) return "";
+    return `${kind}|${s.error?.title ?? ""}|${s.error?.detail ?? ""}`;
+  }
+
+  // Centred over the (empty) grid; the overlay lets clicks through except on the message box. Text only via createEl({text}).
+  private gcalRenderEmpty(main: HTMLElement) {
+    const s = this.plugin.gcalSyncStatus;
+    const box = main.createDiv("gcal-cal-empty").createDiv({ cls: "gcal-cal-empty-box", attr: { role: "status" } });
+    const button = (text: string, action: "settings" | "retry") => {
+      box.createEl("button", { cls: "mod-cta", text }).onclick = () => this.gcalRun(action);
+    };
+    if (s.phase === "syncing") return void box.createEl("p", { cls: "gcal-cal-empty-loading", text: "Loading events from Google Calendar…" });
+    if (s.phase === "idle") {
+      box.createEl("p", { text: "Not synced yet. Press Sync to load your events." });
+      return button("Sync now", "retry");
+    }
+    const err = s.error ?? SETUP_NEEDED;
+    if (s.phase === "setup" && err === SETUP_NEEDED) box.createEl("p", { text: "Connect Google Calendar in the plugin settings to see your events." });
+    else {
+      box.createEl("p", { cls: "gcal-cal-empty-title", text: s.phase === "error" ? `Sync failed: ${err.title}` : err.title });
+      if (err.detail) box.createEl("p", { cls: "gcal-cal-empty-detail", text: err.detail });
+    }
+    const action = statusAction(s);
+    if (action) button(action === "settings" ? "Open settings" : "Retry", action);
   }
 
   /** Full redraw of grid and detail from the store; called on navigation and whenever the store or note refs change. */
@@ -148,6 +226,8 @@ export class CalendarView extends ItemView {
     const main = body.createDiv("gcal-cal-main");
     if (this.mode === "week") this.renderWeek(main);
     else this.renderMonth(main);
+    this.gcalEmptyKey = this.gcalEmptyFor();
+    if (this.gcalEmptyKey) this.gcalRenderEmpty(main);
     this.gcalDetailEl = body.createDiv({ cls: "gcal-cal-detail", attr: { role: "region", "aria-label": "Event details", "data-gcal-scroll": "detail" } });
     this.renderDetail();
 

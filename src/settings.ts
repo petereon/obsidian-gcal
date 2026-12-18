@@ -1,5 +1,6 @@
 import { type App, Notice, PluginSettingTab, Setting } from "obsidian";
-import { detectGcloud, GcalError } from "./gcal";
+import { detectGcloud, LOGIN_CMD } from "./gcal";
+import { fetchError, noticeText } from "./humanize";
 import { validYamlPath } from "./sync";
 import type GcalEventsPlugin from "./main";
 
@@ -24,7 +25,7 @@ export const defaultSettings = (): Settings => ({
 });
 
 const SETUP = [
-  "gcloud auth application-default login --scopes=https://www.googleapis.com/auth/calendar.readonly,https://www.googleapis.com/auth/cloud-platform",
+  LOGIN_CMD,
   "gcloud auth application-default set-quota-project <PROJECT>",
 ];
 
@@ -39,6 +40,8 @@ export class GcalSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     const s = this.plugin.settings;
     const save = () => this.plugin.saveSettings();
+    // connection settings: also (debounced) refresh the sync status and load open calendars once the config is complete
+    const saveConn = async () => { await save(); this.plugin.gcalSettingsChanged(); };
     containerEl.empty();
 
     containerEl.createEl("h3", { text: "Setup" });
@@ -49,20 +52,20 @@ export class GcalSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("gcloud path")
       .setDesc("Absolute path; Obsidian started from the Dock has a thin PATH.")
-      .addText((t) => { pathInput = t; t.setValue(s.gcloudPath).onChange(async (v) => { s.gcloudPath = v.trim(); await save(); }); })
+      .addText((t) => { pathInput = t; t.setValue(s.gcloudPath).onChange(async (v) => { s.gcloudPath = v.trim(); await saveConn(); }); })
       .addButton((b) => b.setButtonText("Detect").onClick(async () => {
         const p = detectGcloud();
         if (!p) return void new Notice("gcloud not found in the usual locations.");
-        s.gcloudPath = p; pathInput.setValue(p); await save();
+        s.gcloudPath = p; pathInput.setValue(p); await saveConn();
       }));
 
     new Setting(containerEl).setName("Quota project").setDesc("Sent as X-Goog-User-Project.")
-      .addText((t) => t.setValue(s.quotaProject).onChange(async (v) => { s.quotaProject = v.trim(); await save(); }));
+      .addText((t) => t.setValue(s.quotaProject).onChange(async (v) => { s.quotaProject = v.trim(); await saveConn(); }));
 
     new Setting(containerEl).setName("Events file")
       .setDesc("Vault-relative path ending in .yaml or .yml (no leading /, no .. or empty segments). Invalid paths are never written.")
       .addText((t) => t.setValue(s.yamlPath).onChange(async (v) => {
-        s.yamlPath = v.trim(); this.plugin.clearLoaded(); await save();
+        s.yamlPath = v.trim(); this.plugin.clearLoaded(); await saveConn();
         if (validYamlPath(s.yamlPath)) void this.plugin.loadStore();
       }));
 
@@ -80,13 +83,13 @@ export class GcalSettingTab extends PluginSettingTab {
 
     new Setting(containerEl).setName("Calendars").setDesc("Comma-separated calendar IDs; \"primary\" is your main calendar.")
       .addText((t) => t.setValue(s.calendarIds.join(", ")).onChange(async (v) => {
-        s.calendarIds = v.split(",").map((x) => x.trim()).filter(Boolean); this.plugin.clearLoaded(); await save();
+        s.calendarIds = v.split(",").map((x) => x.trim()).filter(Boolean); this.plugin.clearLoaded(); await saveConn();
       }))
       .addButton((b) => b.setButtonText("Load my calendars").onClick(async () => {
         try {
           this.calendars = await this.plugin.loadCalendars();
         } catch (e) {
-          return void new Notice(e instanceof GcalError ? e.message : "Could not load the calendar list.");
+          return void new Notice(`Could not load the calendar list. ${noticeText(fetchError(e))}`);
         }
         this.display();
       }));
@@ -98,7 +101,7 @@ export class GcalSettingTab extends PluginSettingTab {
           s.calendarIds = s.calendarIds.filter((id) => id !== c.id && !(c.primary && id === "primary"));
           if (v) s.calendarIds.push(c.id);
           this.plugin.clearLoaded();
-          await save();
+          await saveConn();
           this.display();
         }));
     }

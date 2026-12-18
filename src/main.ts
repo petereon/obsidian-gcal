@@ -1,5 +1,6 @@
 import { debounce, type Editor, MarkdownView, normalizePath, Notice, Plugin, requestUrl, TFile } from "obsidian";
 import { authHeaders, type FetchJson, GcalError, getToken, listCalendars } from "./gcal";
+import { BAD_PATH, fetchError, type HumanError, humanError, NOT_READY, noticeText, partialError, SETUP_NEEDED, type SyncStatus } from "./humanize";
 import { CALENDAR_VIEW, CalendarView } from "./calendar";
 import { EventSuggestModal, LocalEventModal } from "./modals";
 import { frontmatterRefs, parseInlineRefs, parseTaskRefs, RefIndex } from "./refs";
@@ -22,12 +23,6 @@ const fetchJson: FetchJson = async (url, headers) => {
 // Every record id and merged id; `ids` may be non-array in hand-edited YAML.
 const takenIds = (events: EventRecord[]) => new Set(events.flatMap((r) => [r.id, ...(Array.isArray(r.ids) ? r.ids : [])]));
 
-const BAD_PATH = "Set a valid events file path (.yaml or .yml, relative to the vault) in settings.";
-
-const NOT_READY = "Google Calendar Events is still loading; try again in a moment.";
-
-const errText = (e: unknown, fallback: string) => (e instanceof GcalError ? e.message : fallback);
-
 export default class GcalEventsPlugin extends Plugin {
   settings: Settings = defaultSettings();
   store: Store = { version: 1, events: [] };
@@ -41,13 +36,15 @@ export default class GcalEventsPlugin extends Plugin {
   private loadState: LoadState = { draining: false, stopped: false, ready: false }; // stopped = unloaded; ready: see onLayoutReady
   private intervalId?: number;
   private startupTimer?: number;
+  // gcal-prefixed: a plain name could overwrite a member of Obsidian's Plugin/Component (see CalendarView's DOM fields)
+  gcalSyncStatus: SyncStatus = { phase: "loading" }; // shown in every calendar view's toolbar; set only via gcalSetStatus
 
   async onload() {
     const { data, changed } = migrateSettings(await this.loadData());
     this.settings = { ...defaultSettings(), ...data };
     if (changed) await this.saveSettings();
     this.addSettingTab(new GcalSettingTab(this.app, this));
-    this.addCommand({ id: "sync-now", name: "Sync now", callback: () => this.sync() });
+    this.addCommand({ id: "sync-now", name: "Sync now", callback: () => void this.sync() });
     this.scheduleSync();
     this.registerView(CALENDAR_VIEW, (leaf) => new CalendarView(leaf, this));
     this.addRibbonIcon("calendar", "Open calendar", () => void this.openCalendar());
@@ -111,6 +108,8 @@ export default class GcalEventsPlugin extends Plugin {
       await this.loadStore().catch((e) => console.error("gcal-events: could not read the events file", e));
       if (this.loadState.stopped) return;
       this.loadState.ready = true;
+      const problem = this.gcalConfigProblem();
+      this.gcalSetStatus(problem ? { phase: "setup", error: problem } : { phase: "idle" });
       const s = this.settings;
       // Sync on startup off (or not configured): a held view request is dropped too; the next navigation or poll fetches.
       if (!(s.syncOnStartup && s.gcloudPath && s.quotaProject)) return void (this.loadState.pending = undefined);
@@ -122,6 +121,7 @@ export default class GcalEventsPlugin extends Plugin {
   onunload() {
     this.loadState.stopped = true; // no further gap or poll syncs
     window.clearTimeout(this.startupTimer); // registerInterval clears the interval itself
+    this.gcalSettingsChanged.cancel();
   }
 
   // (Re)arms the interval from settings; called on load and when syncIntervalMinutes changes. 0 / invalid = off.
@@ -148,6 +148,42 @@ export default class GcalEventsPlugin extends Plugin {
 
   private drainPending() {
     return drain(this.loadState, () => this.loaded, (gap) => this.sync({ silent: true, range: gap }));
+  }
+
+  // Sync button / Retry: a non-silent sync of visible ± 14 days, fetched again even if loaded. Running sync: nothing to do.
+  gcalSyncVisible(visible: Range) {
+    if (!this.syncing) void this.sync({ silent: false, range: withMargin(visible) });
+  }
+
+  gcalSetStatus(s: SyncStatus) {
+    this.gcalSyncStatus = s;
+    this.calendars().forEach((v) => v.gcalShowStatus());
+  }
+
+  // Missing gcloud path / quota project, or an invalid events-file path: nothing can sync until settings are fixed.
+  gcalConfigProblem(): HumanError | undefined {
+    if (!this.settings.gcloudPath || !this.settings.quotaProject) return SETUP_NEEDED;
+    if (!this.yamlPath()) return BAD_PATH;
+    return undefined;
+  }
+
+  // Settings tab: gcloud path, quota project, events file or calendars changed. Debounced so typing does not sync per
+  // keystroke. Complete config: every open calendar fetches its visible range (only what is not loaded), no restart needed.
+  gcalSettingsChanged = debounce(() => {
+    if (!this.loadState.ready || this.loadState.stopped) return;
+    const problem = this.gcalConfigProblem();
+    if (problem) return this.gcalSetStatus({ phase: "setup", lastOkAt: this.gcalSyncStatus.lastOkAt, error: problem });
+    if (this.gcalSyncStatus.phase === "setup") this.gcalSetStatus({ phase: "idle", lastOkAt: this.gcalSyncStatus.lastOkAt });
+    // ponytail: with several calendar views open, ensureLoaded keeps only the newest request; the others load on navigation
+    this.calendars().forEach((v) => v.gcalReload());
+  }, 1000, true);
+
+  gcalOpenSettings() {
+    const setting = (this.app as any).setting;
+    if (typeof setting?.open === "function" && typeof setting?.openTabById === "function") {
+      setting.open();
+      setting.openTabById(this.manifest.id);
+    } else new Notice("Open Settings → Google Calendar Events to finish setup.");
   }
 
   // Called when yamlPath or calendarIds change; the next navigation or poll fetches again.
@@ -177,7 +213,7 @@ export default class GcalEventsPlugin extends Plugin {
   // Keeps the last good store if the file is unreadable.
   async loadStore() {
     const path = this.yamlPath();
-    if (!path) return void new Notice(BAD_PATH);
+    if (!path) return void new Notice(noticeText(BAD_PATH));
     const f = this.app.vault.getAbstractFileByPath(path);
     if (!(f instanceof TFile)) return;
     try {
@@ -189,7 +225,7 @@ export default class GcalEventsPlugin extends Plugin {
       this.renderCalendars();
     } catch (e) {
       if (!(e instanceof StoreError)) throw e;
-      new Notice(`Could not read ${f.path}: ${e.message}`);
+      new Notice(`Could not read ${f.path}. ${noticeText(humanError(e))}`);
     }
   }
 
@@ -226,12 +262,15 @@ export default class GcalEventsPlugin extends Plugin {
   private async editStore(what: string, mutate: (s: Store) => void): Promise<boolean> {
     const path = this.yamlPath();
     if (!path) {
-      new Notice(BAD_PATH);
+      new Notice(noticeText(BAD_PATH));
       return false;
     }
     try {
       const file = await this.ensureFile(path);
-      if (!file) return false;
+      if (!(file instanceof TFile)) {
+        new Notice(`${what}: ${noticeText(file)}`);
+        return false;
+      }
       await this.app.vault.process(file, (text) => {
         const store = parseStore(text);
         mutate(store);
@@ -243,8 +282,8 @@ export default class GcalEventsPlugin extends Plugin {
         }
       });
     } catch (e) {
-      if (e instanceof StoreError) new Notice(`${what} aborted; ${path} left unchanged: ${e.message}`);
-      else { console.error(e); new Notice(`${what}: could not write ${path}.`); }
+      if (!(e instanceof StoreError)) console.error(e);
+      new Notice(`${what}: ${noticeText(humanError(e))}`);
       return false;
     }
     await this.loadStore();
@@ -280,51 +319,70 @@ export default class GcalEventsPlugin extends Plugin {
     return listCalendars(fetchJson, authHeaders(await getToken(s.gcloudPath), s.quotaProject));
   }
 
-  // silent (startup, view, interval): no Notice for "already running", missing config, or a run that changed nothing. Errors still show.
+  // silent (startup, view, interval): no Notice at all except a change report when something changed; failures only set
+  // gcalSyncStatus (shown in the calendar toolbar). Not silent (command, Sync button): one Notice per failure, plus the report.
   // range: local dates to fetch and reconcile (default today-14d..today+15d). "ok" = written with every calendar fetched;
-  // only then is the range added to `loaded`. "partial" = written but a calendar failed (its Notice was shown).
+  // only then is the range added to `loaded`. "partial" = written but a calendar failed. Never rejects.
   async sync({ silent = false, range }: { silent?: boolean; range?: Range } = {}): Promise<SyncResult> {
-    if (!this.loadState.ready) return silent ? undefined : void new Notice(NOT_READY); // see onLayoutReady
+    if (!this.loadState.ready) return silent ? undefined : void new Notice(noticeText(NOT_READY)); // see onLayoutReady
     if (this.syncing) return silent ? "busy" : void new Notice("Calendar sync already running.");
+    const problem = this.gcalConfigProblem();
+    if (problem) {
+      this.gcalSetStatus({ phase: "setup", lastOkAt: this.gcalSyncStatus.lastOkAt, error: problem });
+      return silent ? undefined : void new Notice(noticeText(problem));
+    }
     const s = this.settings;
-    if (!s.gcloudPath || !s.quotaProject) return silent ? undefined : void new Notice("Set the gcloud path and quota project in the plugin settings.");
-    const path = this.yamlPath();
-    if (!path) return silent ? undefined : void new Notice(BAD_PATH);
+    const path = this.yamlPath()!; // checked by gcalConfigProblem
     this.syncing = true;
+    const lastOkAt = this.gcalSyncStatus.lastOkAt;
+    this.gcalSetStatus({ phase: "syncing", lastOkAt });
+    const fail = (h: HumanError) => {
+      this.gcalSetStatus({ phase: "error", lastOkAt, error: h });
+      if (!silent) new Notice(noticeText(h));
+    };
     try {
       const gen = this.loadedGen;
       const now = new Date();
       const today = ymd(now);
       const r = range ?? { from: addDays(today, -14), to: addDays(today, 15) };
       const win = windowForRange(r);
+      const failed: { calendarId: string; err: unknown }[] = [];
       let fetched;
       try {
         const headers = authHeaders(await getToken(s.gcloudPath), s.quotaProject); // token lives only here
-        fetched = await fetchAll(fetchJson, headers, s.calendarIds, win, (m) => new Notice(m));
+        fetched = await fetchAll(fetchJson, headers, s.calendarIds, win, (m, err, calendarId) => {
+          failed.push({ calendarId, err });
+          if (!silent) new Notice(m);
+        });
       } catch (e) {
-        return void new Notice(errText(e, "Calendar sync failed: could not reach Google Calendar."));
+        return void fail(fetchError(e));
       }
 
       let report: Report | undefined;
       try {
         const file = await this.ensureFile(path);
-        if (!file) return;
+        if (!(file instanceof TFile)) return void fail(file);
         await this.app.vault.process(file, (text) => {
           const r = syncText(text, fetched, { now: now.toISOString(), windowStart: win.timeMin, windowEnd: win.timeMax });
           report = r.report;
           return r.text;
         });
       } catch (e) {
-        if (e instanceof StoreError) return void new Notice(`Calendar sync aborted; ${path} left unchanged: ${e.message}`);
-        if (!(e instanceof GcalError)) console.error(e); // internal/vault error; the token is not in scope here
-        return void new Notice(`Calendar sync failed (see console); ${path} unchanged.`);
+        if (!(e instanceof StoreError) && !(e instanceof GcalError)) console.error(e); // internal/vault error; the token is not in scope here
+        return void fail(humanError(e));
       }
       const complete = fetched.every((f) => f.ok);
       if (complete && gen === this.loadedGen) this.loaded = mergeRanges([...this.loaded, r]);
       await this.loadStore();
       if (complete) this.onLoadedChange?.();
       if (report && !(silent && !hasChanges(report))) new Notice(formatReport(report, (id) => this.title(id) ?? id));
+      // partial: the per-calendar Notices (manual runs) were shown by notify above
+      this.gcalSetStatus(complete ? { phase: "idle", lastOkAt: Date.now() } : { phase: "error", lastOkAt, error: partialError(failed) });
       return complete ? "ok" : "partial";
+    } catch (e) {
+      console.error(e); // unexpected (e.g. reading the store back); the token is not in scope here
+      fail(humanError(e));
+      return undefined;
     } finally {
       this.syncing = false;
       if (this.loadState.pending && !this.loadState.draining) void this.drainPending(); // ensureLoaded calls made while this sync ran
@@ -333,12 +391,13 @@ export default class GcalEventsPlugin extends Plugin {
 
   // Creates the file on first use. If it is gone while remote records are in memory (moved or deleted outside a
   // rename we saw), creating a fresh one would fork the store and orphan every note reference: refuse instead.
-  private async ensureFile(path: string): Promise<TFile | undefined> {
-    if (!this.loadState.ready) return void new Notice(NOT_READY); // store not read yet: an absent file proves nothing
+  // The caller shows the returned HumanError (Notice and/or sync status).
+  private async ensureFile(path: string): Promise<TFile | HumanError> {
+    if (!this.loadState.ready) return NOT_READY; // store not read yet: an absent file proves nothing
     const f = this.app.vault.getAbstractFileByPath(path);
     if (f instanceof TFile) return f;
     if (this.store.events.some((r) => r.remote)) {
-      return void new Notice(`Events file not found at ${path} (moved or deleted?). Fix the path in settings; nothing was written.`);
+      return { title: "Events file not found", detail: `Nothing at ${path} (moved or deleted?). Fix the path in settings; nothing was written.`, action: "settings" };
     }
     const dir = path.split("/").slice(0, -1).join("/");
     if (dir && !this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir);

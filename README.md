@@ -9,6 +9,13 @@ Syncs Google Calendar into one YAML file in your vault, shows it as a week or mo
 
 Desktop only (`isDesktopOnly: true`, Obsidian 1.4.0 or newer). Sync runs the `gcloud` command line tool to get an access token, which needs Node and a local process; that does not exist on mobile.
 
+## Unreleased
+
+- The calendar toolbar has a **Sync** button and a status text (Syncing…, Synced 5 min ago, Sync failed: …, Set up Google Calendar).
+- Errors are shown as plain sentences that say what to do, in the toolbar (hover for details); automatic syncs no longer pop a notice for every failed tick.
+- Events load as soon as the plugin is configured: no restart needed after entering the gcloud path and quota project.
+- A missing or non-executable gcloud is reported as such instead of as a sign-in problem.
+
 ## Changes in 0.2.1
 
 - Fixes the calendar view failing to open (`Cannot read properties of undefined (reading 'setText')`).
@@ -61,12 +68,14 @@ There is no fixed sync window. The plugin fetches by date range (local days, mid
 
 - **Startup:** the current week (Monday to Sunday) ± 14 days. Nothing syncs until Obsidian has finished loading and the plugin has read the events file; a request made earlier (a calendar tab restored at startup) is held until then, and dropped if **Sync on startup** is off. **Sync now** pressed that early shows "still loading".
 - **Calendar view:** when it shows a week or month, the visible days ± 14 days. Only the days not fetched yet are requested, one sync per gap, so stepping one week ahead fetches one more week. Requests made while a sync runs are merged: only the latest one is fetched. If a gap fails, the remaining gaps are not attempted until the view asks again. A gap where one calendar failed is still written for the calendars that succeeded, but it is not counted as fetched, so the view requests it again on the next navigation.
-- **Interval:** every range fetched this session is fetched again, one after another, stopping at the first failure (a calendar failing counts). The cost of each tick grows with the number of separate ranges fetched this session (adjacent ranges merge into one). A broken login shows its notice once per tick. Before anything is fetched, an interval run fetches today − 14 days to today + 15 days.
-- **Sync now:** today − 14 days to today + 15 days.
+- **Interval:** every range fetched this session is fetched again, one after another, stopping at the first failure (a calendar failing counts). The cost of each tick grows with the number of separate ranges fetched this session (adjacent ranges merge into one). A failure, such as a broken login, shows in the calendar toolbar, not as a notice. Before anything is fetched, an interval run fetches today − 14 days to today + 15 days.
+- **Sync now** (command): today − 14 days to today + 15 days.
+- **Sync button** (calendar toolbar): the visible days ± 14 days, fetched again even if already fetched this session.
+- **Settings:** when **gcloud path**, **Quota project**, **Events file** or **Calendars** change and the settings are complete, every open calendar fetches its visible days ± 14 days (the parts not fetched yet) about 1 second after the last change. No restart is needed after the first setup. With several calendar tabs open, only one of them is fetched right away; the others fetch on their next navigation.
 
 Changing **Events file** or **Calendars** clears the fetched ranges: the next calendar navigation fetches its range again, and an interval tick, with nothing fetched, fetches today − 14 days to today + 15 days. Old `pastDays`/`futureDays` values in `data.json` are ignored.
 
-Startup sync only runs when both **gcloud path** and **Quota project** are set. Startup, view and interval syncs are quiet: they show a notice only when something changed or something failed. A tick with missing settings, or one that overlaps a running sync, is skipped without a notice. Very small intervals are a bad idea: every run spawns `gcloud` for a fresh token and fetches every calendar for every loaded range, so you will burn through Google API quota for no gain. Delays above about 24.8 days (35,791 minutes) are capped at that limit.
+Startup sync only runs when both **gcloud path** and **Quota project** are set. Startup, view, settings and interval syncs are quiet: they show a notice only when something changed; failures and missing settings show only in the calendar toolbar's status. A tick that overlaps a running sync is skipped. **Sync now** and the toolbar **Sync** button also show a notice when they fail. Very small intervals are a bad idea: every run spawns `gcloud` for a fresh token and fetches every calendar for every loaded range, so you will burn through Google API quota for no gain. Delays above about 24.8 days (35,791 minutes) are capped at that limit.
 
 ## Commands
 
@@ -74,7 +83,7 @@ Command palette names are prefixed with "Google Calendar Events:".
 
 | Command | What it does |
 |---|---|
-| Sync now | Syncs today − 14 days to today + 15 days and shows the result as a notice. |
+| Sync now | Syncs today − 14 days to today + 15 days and shows the result, or what went wrong, as a notice. |
 | Open calendar | Opens the calendar view in a tab (or reveals it if one is open). The same view opens from the calendar icon in the left ribbon ("Open calendar"). The command ID is still `gcal-events:open-agenda`, so existing hotkeys keep working. |
 | New local event | Form for a local-only event: title, all day, start, end, location, description. End defaults to 30 minutes after the start (timed) or the start day (all day). |
 | Insert event reference | Pick an event by name and insert `[event:: <id>]` at the cursor (replacing any selection). Every search word must appear in the title or location; nearest to today first, at most 50 shown. |
@@ -82,8 +91,11 @@ Command palette names are prefixed with "Google Calendar Events:".
 
 ### Calendar view
 
-A week (Monday first) or month grid, picked with the **Week/Month** selector. **Today** jumps to the current date; **‹** and **›** step one week or one month. Only the visible days ± 14 days are fetched (see above), and the interval sync re-fetches those ranges every **Sync interval** minutes (5 by default). Times are shown in your computer's time zone.
+A week (Monday first) or month grid, picked with the **Week/Month** selector. **Today** jumps to the current date; **‹** and **›** step one week or one month. Left of the selector are the sync status and the **Sync** button (circular arrows, "Sync now"). Only the visible days ± 14 days are fetched (see above), and the interval sync re-fetches those ranges every **Sync interval** minutes (5 by default). Times are shown in your computer's time zone.
 
+- **Sync button:** fetches the visible days ± 14 days again. While any sync runs (yours, startup, navigation or interval) the arrows spin (no animation when the system asks for reduced motion) and the button is disabled.
+- **Status:** `Loading…` until Obsidian has finished loading, then `Not synced yet`, `Syncing…`, or `Synced just now` / `Synced 5 min ago` / `Synced today 14:05` / `Synced Mon 14:05` (updated every minute). After a failure it shows `Sync failed:` and a short reason in red; hover for the details. A reason that needs a settings change (gcloud path, quota project, calendar ID) opens the plugin settings when clicked; any other failure syncs again when clicked. With the gcloud path or quota project empty, or an invalid **Events file** path, it reads `Set up Google Calendar` (or `Fix the events file path`) and opens the settings.
+- **Empty states:** when the visible days have no events and setup is missing, the last sync failed, or nothing was synced yet this session, a message sits over the empty grid with a button: **Open settings**, **Retry** or **Sync now**. While a sync runs and the visible days have not been fetched yet this session, it reads "Loading events from Google Calendar…".
 - **Week:** a header with weekday and date, a row of all-day events as bars spanning their days, and an hour grid (00:00 to 24:00, hour labels in the left gutter) with timed events placed by start and end. Overlapping events sit side by side. A red line marks the current time in today's column and moves every minute. The grid opens scrolled to the earliest timed event of the week, or to 07:00 when there is none.
 - **Month:** 4 to 6 week rows. All-day events are tinted bars with a coloured left edge (one per covered day); timed events show a coloured dot, the start time and the title. A day shows at most 3 events; **+N more** opens the week of that day.
 - **Look:** each calendar gets one colour of the theme palette (picked from its calendar ID); local events are green with a dashed outline. Past events are faded. Events Google no longer returns inside a synced range (`missing`) are faded with a dashed border. Cancelled events are not shown. Today's date is a filled accent circle. All colours come from the active Obsidian theme, so light, dark and custom themes apply.
@@ -184,7 +196,7 @@ A local event has `remote: null`, the same schema and the same `evt-` IDs. Sync 
 
 ## Errors
 
-Sync problems appear as plain notices, for example: run the `login` command again (401); enable the Calendar API on the quota project (403); you lack `serviceusage.services.use` on the quota project (403); the quota project does not exist (400); calendar ID not found (404). A 429 or 5xx response is retried once. If the YAML file is not valid, sync aborts and leaves it unchanged. If one calendar fails, the others still sync, and a calendar that failed is not used to mark events `missing`.
+Sync problems are shown as a short reason in the calendar toolbar (details on hover and in the empty-state message), and as one notice when you started the sync yourself (**Sync now** or the **Sync** button). For example: Google sign-in needed, with the `login` command to run (401, or gcloud could not get a token); gcloud not found at the configured path; the Calendar API is not enabled on the quota project (403); no permission to use the quota project (`serviceusage.services.use`, 403); quota project not found (400); a calendar ID in settings was not found (404); can't reach Google Calendar (offline). A 429 or 5xx response is retried once. If the YAML file is not valid, sync aborts and leaves it unchanged; the message names the line and column the parser stopped at. If one calendar fails, the others still sync, the status names the calendars that failed, and a calendar that failed is not used to mark events `missing`. Unexpected internal errors show a generic message and are logged to the developer console (Ctrl/Cmd+Shift+I).
 
 ## Known limits
 
