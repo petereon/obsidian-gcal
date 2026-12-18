@@ -92,3 +92,93 @@ export function splitGoogleEvent(
 export function displayTitle(r: EventRecord): string {
   return (r.summary as string | undefined) || "(no title)";
 }
+
+export type LocalEventInput = { summary: string; start: string; end?: string; allDay: boolean; location?: string; description?: string };
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const ymd = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+
+// "YYYY-MM-DD" → UTC midnight; rejects rollovers like 02-30.
+function parseDay(s: string | undefined, what: string): Date {
+  const d = new Date(`${s}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s ?? "") || Number.isNaN(d.getTime()) || ymd(d) !== s) throw new Error(`Invalid ${what} date (YYYY-MM-DD)`);
+  return d;
+}
+
+// "YYYY-MM-DDTHH:MM[:SS]" as local wall time; rejects rollovers and DST-gap times.
+function parseLocal(s: string | undefined, what: string): Date {
+  const d = new Date(s ?? "");
+  const wall = (x: Date) => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}T${pad(x.getHours())}:${pad(x.getMinutes())}`;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(s ?? "") || Number.isNaN(d.getTime()) || wall(d) !== s!.slice(0, 16))
+    throw new Error(`Invalid ${what} date/time`);
+  return d;
+}
+
+// Local wall time + the local offset at that instant, e.g. 2026-12-22T14:00:00+01:00.
+function localIso(d: Date): string {
+  const off = -d.getTimezoneOffset();
+  const sign = off < 0 ? "-" : "+";
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` +
+    `${sign}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`;
+}
+
+/** Validates user input (throws Error with a user-facing message) and builds a local-only record. */
+export function buildLocalEvent(input: LocalEventInput, taken: Set<string>): EventRecord {
+  const summary = input.summary.trim();
+  if (!summary) throw new Error("Title is required");
+  let start: GTime, end: GTime;
+  if (input.allDay) {
+    const s = parseDay(input.start, "start");
+    const e = input.end ? parseDay(input.end, "end") : s;
+    if (e < s) throw new Error("End day must be on or after the start day");
+    start = { date: ymd(s) };
+    end = { date: ymd(new Date(e.getTime() + 86_400_000)) }; // Google convention: exclusive end
+  } else {
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const s = parseLocal(input.start, "start");
+    const e = input.end ? parseLocal(input.end, "end") : new Date(s.getTime() + 30 * 60_000);
+    if (e <= s) throw new Error("End must be after start");
+    start = { dateTime: localIso(s), timeZone };
+    end = { dateTime: localIso(e), timeZone };
+  }
+  const r: EventRecord = { id: newId(taken), ids: [], tags: [], notes: "", reschedules: [], remote: null, summary };
+  if (input.description?.trim()) r.description = input.description;
+  if (input.location?.trim()) r.location = input.location.trim();
+  Object.assign(r, { status: "confirmed", eventType: "default", start, end });
+  return r;
+}
+
+// Epoch ms of a record's start (all-day → UTC midnight); undefined if absent or unparsable.
+function startMs(r: EventRecord): number | undefined {
+  const t = r.start as GTime | undefined;
+  const ms = t?.dateTime ? Date.parse(t.dateTime) : t?.date ? Date.parse(`${t.date}T00:00:00Z`) : NaN;
+  return Number.isNaN(ms) ? undefined : ms;
+}
+
+/**
+ * Agenda grouping. Timed events by their day in `tz` (default: system zone); all-day by `start.date`
+ * (a multi-day all-day event appears on its first day only). Missing/unparsable start → trailing group with day "".
+ */
+export function groupByDay(records: EventRecord[], tz?: string): { day: string; events: EventRecord[] }[] {
+  const fmt = new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
+  const dayOf = (r: EventRecord): string => {
+    const t = r.start as GTime | undefined, ms = startMs(r);
+    if (ms === undefined) return "";
+    if (!t?.dateTime) return t!.date!;
+    const p = Object.fromEntries(fmt.formatToParts(ms).map((x) => [x.type, x.value]));
+    return `${p.year}-${p.month}-${p.day}`;
+  };
+  const groups = new Map<string, EventRecord[]>();
+  for (const r of records) {
+    const d = dayOf(r);
+    groups.set(d, [...(groups.get(d) ?? []), r]);
+  }
+  // within a day: all-day first, then by start instant, then id
+  const key = (r: EventRecord) => [(r.start as GTime | undefined)?.dateTime ? 1 : 0, startMs(r) ?? 0] as const;
+  return [...groups]
+    .sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)))
+    .map(([day, events]) => ({
+      day,
+      events: events.sort((a, b) => key(a)[0] - key(b)[0] || key(a)[1] - key(b)[1] || a.id.localeCompare(b.id)),
+    }));
+}

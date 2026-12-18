@@ -80,15 +80,21 @@ export function reconcile(input: Store, fetched: FetchedCalendar[], opts: Opts):
     rem.state = "missing"; report.missing.push(r.id);
   }
 
-  const active = store.events.filter((r) => r.remote?.state === "active" && r.summary !== undefined);
+  report.possibleDuplicates = possibleDuplicates(store.events);
+  return { store, report };
+}
+
+// Same summary and start instant, different dedup key: reported, never merged. Throws RangeError on an unparsable dateTime.
+export function possibleDuplicates(events: EventRecord[]): [string, string][] {
+  const out: [string, string][] = [];
+  const active = events.filter((r) => r.remote?.state === "active" && r.summary !== undefined);
   for (let i = 0; i < active.length; i++)
     for (let j = i + 1; j < active.length; j++) {
       const [a, b] = [active[i], active[j]];
       if (a.summary === b.summary && instant(a.start as GTime) === instant(b.start as GTime) && recordKey(a.remote!) !== recordKey(b.remote!))
-        report.possibleDuplicates.push([a.id, b.id]);
+        out.push([a.id, b.id]);
     }
-
-  return { store, report };
+  return out;
 }
 
 // Fold several records into the earliest-seen one (ties: array order). Losers' IDs stay resolvable via `ids`.
