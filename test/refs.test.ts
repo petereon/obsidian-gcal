@@ -163,3 +163,23 @@ test("index: tasks ordered by path then line; setNote replaces; remove and renam
   idx.removeNote("d.md");
   expect(idx.hasTasks(A)).toBe(false);
 });
+
+test("tasks: code span in the list prefix does not throw and is not a task", () => {
+  for (const l of ["`a` - [ ] x", "`a`- [ ] x", "- `a` [ ] x"]) {
+    expect(parseTaskRefs(`${l} [event:: ${A}]`)).toEqual([]);
+    expect(parseTaskRefs(l, [A])).toEqual([]);
+  }
+  expect(parseTaskRefs(`- [ ] run \`x\` [event:: ${A}]`)).toEqual([{ id: A, line: 0, text: "run `x`", done: false }]);
+});
+
+test("index: hasTasks agrees with tasksFor; setNote copies tasks", () => {
+  const map: Record<string, string> = { [A]: A, "evt-oldoldol": A };
+  const idx = new RefIndex((id) => map[id]);
+  const tasks = [t("evt-oldoldol", 1), t("evt-zzzzzzzz", 2)];
+  idx.setNote("a.md", [], tasks);
+  for (const id of [A, B, "evt-zzzzzzzz", "evt-oldoldol"]) expect(idx.hasTasks(id)).toBe(idx.tasksFor(id).length > 0);
+  expect(idx.hasTasks(A)).toBe(true);
+  expect(idx.hasTasks("evt-zzzzzzzz")).toBe(false);
+  tasks.length = 0;
+  expect(idx.hasTasks(A)).toBe(true);
+});

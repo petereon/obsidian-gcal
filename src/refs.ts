@@ -47,9 +47,11 @@ export function parseTaskRefs(text: string, noteIds: string[] = []): TaskRef[] {
   stripCodeLines(text).forEach((code, line) => {
     const m = code.match(TASK);
     if (!m) return;
+    // a line whose raw form is not a list item is not a task, even if stripping code made it look like one
+    const body = raw[line].match(TASK)?.[2];
+    if (body === undefined) return;
     const ids = new Set([...noteIds, ...[...m[2].matchAll(INLINE)].map((r) => r[1])]);
     if (!ids.size) return;
-    const body = raw[line].match(TASK)![2];
     const label = body.replace(SPAN_OR_REF, (all, ticks) => (ticks ? all : "")).replace(/\s+/g, " ").trim();
     for (const id of ids) tasks.push({ id, line, text: label, done: m[1] !== " " });
   });
@@ -77,7 +79,7 @@ export class RefIndex {
   setNote(path: string, ids: string[], tasks: TaskRef[] = []): void {
     if (ids.length) this.notes.set(path, [...new Set(ids)]);
     else this.notes.delete(path);
-    if (tasks.length) this.tasks.set(path, tasks);
+    if (tasks.length) this.tasks.set(path, [...tasks]);
     else this.tasks.delete(path);
   }
 
@@ -118,7 +120,8 @@ export class RefIndex {
   }
 
   hasTasks(canonicalId: string): boolean {
-    return this.tasksFor(canonicalId).length > 0;
+    for (const tasks of this.tasks.values()) if (tasks.some((t) => this.resolve(t.id) === canonicalId)) return true;
+    return false;
   }
 
   dangling(): { id: string; paths: string[] }[] {
