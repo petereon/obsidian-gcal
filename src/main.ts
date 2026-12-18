@@ -1,5 +1,7 @@
-import { normalizePath, Notice, Plugin, requestUrl, TFile } from "obsidian";
+import { type Editor, MarkdownView, normalizePath, Notice, Plugin, requestUrl, TFile } from "obsidian";
 import { authHeaders, type FetchJson, GcalError, getToken, listCalendars } from "./gcal";
+import { EventSuggestModal } from "./modals";
+import { frontmatterRefs, parseInlineRefs, RefIndex } from "./refs";
 import type { Report } from "./reconcile";
 import type { EventRecord, Store } from "./schema";
 import { defaultSettings, GcalSettingTab, type Settings } from "./settings";
@@ -20,13 +22,47 @@ export default class GcalEventsPlugin extends Plugin {
   settings: Settings = defaultSettings();
   store: Store = { version: 1, events: [] };
   private titles = new Map<string, string>();
+  private canonical = new Map<string, string>(); // any record id or alias -> canonical id
+  refs = new RefIndex((id) => this.canonical.get(id));
   private syncing = false;
 
   async onload() {
     this.settings = { ...defaultSettings(), ...(await this.loadData()) };
     this.addSettingTab(new GcalSettingTab(this.app, this));
     this.addCommand({ id: "sync-now", name: "Sync now", callback: () => this.sync() });
+    this.addCommand({
+      id: "insert-ref",
+      name: "Insert event reference",
+      editorCallback: (editor: Editor) =>
+        new EventSuggestModal(this.app, () => this.events(), (r) => editor.replaceSelection(`[event:: ${r.id}]`)).open(),
+    });
+    this.addCommand({
+      id: "add-to-properties",
+      name: "Add event to note properties",
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        if (!file || file.extension !== "md") return false;
+        if (!checking) {
+          new EventSuggestModal(this.app, () => this.events(), (r) =>
+            void this.app.fileManager.processFrontMatter(file, (fm) => {
+              const cur = Array.isArray(fm.events) ? fm.events : fm.events ? [fm.events] : [];
+              if (!cur.includes(r.id)) fm.events = [...cur, r.id];
+            })).open();
+        }
+        return true;
+      },
+    });
+    this.registerEvent(this.app.metadataCache.on("changed", (file, data, cache) => {
+      if (file.extension === "md") this.refs.setNote(file.path, [...new Set([...frontmatterRefs(cache.frontmatter), ...parseInlineRefs(data)])]);
+    }));
+    this.registerEvent(this.app.vault.on("rename", (f, oldPath) => {
+      if (f instanceof TFile && f.extension === "md") this.refs.renameNote(oldPath, f.path);
+    }));
+    this.registerEvent(this.app.vault.on("delete", (f) => {
+      if (f instanceof TFile && f.extension === "md") this.refs.removeNote(f.path);
+    }));
     this.app.workspace.onLayoutReady(() => {
+      void this.indexNotes();
       void this.loadStore();
       this.registerEvent(this.app.vault.on("modify", (f) => { if (f.path === this.yamlPath()) void this.loadStore(); }));
     });
@@ -55,9 +91,34 @@ export default class GcalEventsPlugin extends Plugin {
     try {
       this.store = parseStore(await this.app.vault.cachedRead(f));
       this.titles = titleIndex(this.store);
+      this.canonical = new Map(this.store.events.flatMap((r) => [r.id, ...(Array.isArray(r.ids) ? r.ids : [])].map((id): [string, string] => [id, r.id])));
+      this.refs.refresh();
+      this.refreshChips();
     } catch (e) {
       if (!(e instanceof StoreError)) throw e;
       new Notice(`Could not read ${f.path}: ${e.message}`);
+    }
+  }
+
+  // Initial backlink pass; metadataCache "changed" keeps it current afterwards.
+  private async indexNotes() {
+    await Promise.all(this.app.vault.getMarkdownFiles().map(async (f) => {
+      const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
+      this.refs.setNote(f.path, [...new Set([...frontmatterRefs(fm), ...parseInlineRefs(await this.app.vault.cachedRead(f))])]);
+    }));
+  }
+
+  // Chips are computed from title(id) when rendered, so open notes must re-render after the store changes.
+  // ponytail: mechanism unverified until the manual check in Obsidian (spec "Chip rendering" known limits);
+  // updateOptions() re-creates editor extensions (Live Preview), rerender(true) redraws Reading mode.
+  private refreshChips() {
+    try {
+      this.app.workspace.updateOptions();
+      for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+        if (leaf.view instanceof MarkdownView && leaf.view.getMode() === "preview") leaf.view.previewMode.rerender(true);
+      }
+    } catch (e) {
+      console.error("gcal-events: chip refresh failed", e);
     }
   }
 
