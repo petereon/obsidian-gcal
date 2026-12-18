@@ -9,6 +9,10 @@ Syncs Google Calendar into one YAML file in your vault, shows it as a week or mo
 
 Desktop only (`isDesktopOnly: true`, Obsidian 1.4.0 or newer). Sync runs the `gcloud` command line tool to get an access token, which needs Node and a local process; that does not exist on mobile.
 
+## Changes in 0.2.1
+
+- Fixes the calendar view failing to open (`Cannot read properties of undefined (reading 'setText')`).
+
 ## Changes in 0.2.0
 
 - New week and month calendar views with a detail panel: title, when, creator, organizer, description (HTML rendered safely), Copy ID, Open in Google Calendar, Tasks and Notes.
