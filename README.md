@@ -50,17 +50,17 @@ Obsidian launched from the Dock (macOS) or a desktop launcher has a thin `PATH`,
 | Quota project | empty | Sent as `X-Goog-User-Project`. |
 | Events file | `Calendar/events.yaml` | Vault-relative path of the YAML store, ending in `.yaml` or `.yml` (no leading `/`, no `..`). Created on first sync or first local event. Moving or renaming it inside Obsidian updates this setting; if it disappears otherwise, sync stops and asks you to fix the path instead of starting a new file. |
 | Sync interval (minutes) | `5` | Re-fetches every date range loaded this session. `0` = off. Whole numbers only. Takes effect immediately, no reload. |
-| Sync on startup | on | 5 seconds after Obsidian finishes loading, fetch the current week ± 2 weeks. |
+| Sync on startup | on | 5 seconds after Obsidian finishes loading, fetch the current week ± 2 weeks; a calendar tab restored at startup also gets its visible days ± 14 days as soon as the events file has been read. Off: nothing is fetched automatically at startup; the first fetch happens on the next calendar navigation or interval tick. |
 | Calendars | `primary` | Comma-separated calendar IDs. **Load my calendars** lists your calendars with toggles. |
 
 There is no fixed sync window. The plugin fetches by date range (local days, midnight to midnight) and remembers, for the current session only, which ranges it has fetched:
 
-- **Startup:** the current week (Monday to Sunday) ± 14 days.
+- **Startup:** the current week (Monday to Sunday) ± 14 days. Nothing syncs until Obsidian has finished loading and the plugin has read the events file; a request made earlier (a calendar tab restored at startup) is held until then, and dropped if **Sync on startup** is off. **Sync now** pressed that early shows "still loading".
 - **Calendar view:** when it shows a week or month, the visible days ± 14 days. Only the days not fetched yet are requested, one sync per gap, so stepping one week ahead fetches one more week. Requests made while a sync runs are merged: only the latest one is fetched. If a gap fails, the remaining gaps are not attempted until the view asks again. A gap where one calendar failed is still written for the calendars that succeeded, but it is not counted as fetched, so the view requests it again on the next navigation.
 - **Interval:** every range fetched this session is fetched again, one after another, stopping at the first failure (a calendar failing counts). The cost of each tick grows with the number of separate ranges fetched this session (adjacent ranges merge into one). A broken login shows its notice once per tick. Before anything is fetched, an interval run fetches today − 14 days to today + 15 days.
 - **Sync now:** today − 14 days to today + 15 days.
 
-Changing **Events file** or **Calendars** forgets the fetched ranges; the next navigation or interval fetches again. Old `pastDays`/`futureDays` values in `data.json` are ignored.
+Changing **Events file** or **Calendars** clears the fetched ranges: the next calendar navigation fetches its range again, and an interval tick, with nothing fetched, fetches today − 14 days to today + 15 days. Old `pastDays`/`futureDays` values in `data.json` are ignored.
 
 Startup sync only runs when both **gcloud path** and **Quota project** are set. Startup, view and interval syncs are quiet: they show a notice only when something changed or something failed. A tick with missing settings, or one that overlaps a running sync, is skipped without a notice. Very small intervals are a bad idea: every run spawns `gcloud` for a fresh token and fetches every calendar for every loaded range, so you will burn through Google API quota for no gain. Delays above about 24.8 days (35,791 minutes) are capped at that limit.
 
