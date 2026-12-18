@@ -11,14 +11,13 @@ export const safeHref = (href: string): boolean => /^(https?:\/\/|mailto:)/i.tes
 export const STRIP_TAGS = ["img", "picture", "source", "video", "audio", "track", "iframe", "frame", "frameset", "object", "embed", "applet",
   "script", "noscript", "template", "style", "link", "meta", "base", "form", "input", "button", "select", "textarea", "svg", "math", "map", "area"];
 
-const DROP_ATTRS = new Set(["style", "src", "srcset", "xlink:href", "formaction", "action", "poster", "background", "ping"]);
+const KEEP_ATTRS = new Set(["title", "colspan", "rowspan", "alt"]);
 
-/** Whether an attribute of a sanitized description element may stay. */
+/** Allow-list for attributes of a sanitized description element: `href` on `<a>` with a safe URL, plus a few inert ones. */
 export function keepAttr(tag: string, name: string, value: string): boolean {
   const n = name.toLowerCase();
-  if (n.startsWith("on") || DROP_ATTRS.has(n)) return false;
   if (n === "href") return tag.toLowerCase() === "a" && safeHref(value);
-  return true;
+  return KEEP_ATTRS.has(n);
 }
 
 export const visibleRange = (mode: Mode, anchor: string): Range => (mode === "week" ? weekRange(anchor) : monthGrid(anchor));

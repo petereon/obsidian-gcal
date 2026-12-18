@@ -19,7 +19,8 @@ test("keepAttr drops handlers, styles, resource urls and unsafe hrefs", () => {
   expect(keepAttr("div", "href", "https://x")).toBe(false);
   for (const n of ["onclick", "ONLOAD", "onmouseover", "style", "src", "srcset", "xlink:href", "formaction", "action", "poster", "background", "ping"])
     expect(keepAttr("p", n, "x")).toBe(false);
-  for (const n of ["class", "title", "colspan"]) expect(keepAttr("td", n, "x")).toBe(true);
+  for (const n of ["title", "colspan", "rowspan", "alt", "TITLE"]) expect(keepAttr("td", n, "x")).toBe(true);
+  for (const n of ["class", "id", "data-href", "aria-label", "target", "rel", "name", "lang"]) expect(keepAttr("a", n, "x")).toBe(false);
 });
 
 test("STRIP_TAGS covers embeds and active content", () => {

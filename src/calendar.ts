@@ -11,11 +11,11 @@ export const CALENDAR_VIEW = "gcal-events-calendar";
 const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? v : []);
 const pct = (x: number) => `${x * 100}%`;
 const title = (r: EventRecord) => String(displayTitle(r));
-const timeFmt = () => new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const TIME = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }); // system locale, made once
 
 // Start and end of a timed record as wall-clock times (an overnight event shows its real times on both day segments).
 function timeRange(rec: EventRecord): string {
-  const t = timeFmt();
+  const t = TIME;
   const s = new Date((rec.start as GTime | undefined)?.dateTime ?? NaN), e = new Date((rec.end as GTime | undefined)?.dateTime ?? NaN);
   if (Number.isNaN(s.getTime())) return "";
   return Number.isNaN(e.getTime()) ? t.format(s) : `${t.format(s)} – ${t.format(e)}`;
@@ -40,6 +40,7 @@ export class CalendarView extends ItemView {
   private anchor = ymd(new Date());
   private selected?: string;
   private scrollPending = true; // scroll the week grid to its first event on the next render that has a layout
+  private navigated = true; // mode/anchor changed since the last render: grid scrollers start fresh
   private today = "";
   private icons = new Map<string, TaskState>(); // per render: task-icon state by record id
   private bodyEl?: HTMLElement;
@@ -110,6 +111,7 @@ export class CalendarView extends ItemView {
 
   private navigate() {
     this.scrollPending = true;
+    this.navigated = true;
     this.plugin.ensureLoaded(visibleRange(this.mode, this.anchor));
     this.render();
   }
@@ -123,8 +125,10 @@ export class CalendarView extends ItemView {
   render() {
     const body = this.bodyEl;
     if (!body) return;
-    const scrollTop = this.scrollEl?.scrollTop;
-    const detailTop = this.detailEl?.scrollTop;
+    // every scroller the view builds carries data-gcal-scroll=<role>; a data refresh keeps all of them
+    const scrolls = new Map(Array.from(body.querySelectorAll<HTMLElement>("[data-gcal-scroll]"), (e) => [e.dataset.gcalScroll!, e.scrollTop]));
+    const fresh = this.navigated;
+    this.navigated = false;
     const active = body.ownerDocument.activeElement;
     const focusKey = active instanceof HTMLElement && body.contains(active) ? active.dataset.gcalKey : undefined;
 
@@ -143,15 +147,15 @@ export class CalendarView extends ItemView {
     const main = body.createDiv("gcal-cal-main");
     if (this.mode === "week") this.renderWeek(main);
     else this.renderMonth(main);
-    this.detailEl = body.createDiv({ cls: "gcal-cal-detail", attr: { role: "region", "aria-label": "Event details" } });
+    this.detailEl = body.createDiv({ cls: "gcal-cal-detail", attr: { role: "region", "aria-label": "Event details", "data-gcal-scroll": "detail" } });
     this.renderDetail();
-    if (detailTop !== undefined) this.detailEl.scrollTop = detailTop;
 
-    if (this.scrollPending) this.applyScroll();
-    else {
-      const scroll = this.scrollEl as HTMLElement | undefined; // set by renderWeek (narrowed to undefined by the reset above)
-      if (scroll && scrollTop !== undefined) scroll.scrollTop = scrollTop;
+    // navigation: grid scrollers start at the top (week grid: initial-scroll rule); the detail keeps its place either way
+    for (const e of Array.from(body.querySelectorAll<HTMLElement>("[data-gcal-scroll]"))) {
+      const role = e.dataset.gcalScroll!, top = scrolls.get(role);
+      if (top !== undefined && (!fresh || role === "detail") && !(role === "week-grid" && this.scrollPending)) e.scrollTop = top;
     }
+    if (this.scrollPending) this.applyScroll();
     if (focusKey) Array.from(body.querySelectorAll<HTMLElement>("[data-gcal-key]")).find((e) => e.dataset.gcalKey === focusKey)?.focus();
   }
 
@@ -233,7 +237,7 @@ export class CalendarView extends ItemView {
       if (d === this.today) n.addClass("is-today");
     }
 
-    const allDay = wrap.createDiv("gcal-week-allday");
+    const allDay = wrap.createDiv({ cls: "gcal-week-allday", attr: { "data-gcal-scroll": "week-allday" } });
     const bars = weekAllDay(occs, week);
     const rows = Math.max(1, ...bars.map((b) => b.row + 1));
     allDay.createDiv("gcal-gutter").style.gridRow = `1 / span ${rows}`;
@@ -247,7 +251,7 @@ export class CalendarView extends ItemView {
       this.titleLine(el, b.rec);
     }
 
-    this.scrollEl = wrap.createDiv("gcal-week-scroll");
+    this.scrollEl = wrap.createDiv({ cls: "gcal-week-scroll", attr: { "data-gcal-scroll": "week-grid" } });
     const grid = (this.gridEl = this.scrollEl.createDiv("gcal-week-grid"));
     const hours = grid.createDiv({ cls: "gcal-gutter gcal-week-hours", attr: { "aria-hidden": "true" } });
     for (let h = 1; h < 24; h++) hours.createDiv({ cls: "gcal-hour", text: hm(h * 60) }).style.top = pct(h / 24);
@@ -277,7 +281,7 @@ export class CalendarView extends ItemView {
     const head = wrap.createDiv("gcal-month-head");
     for (let i = 0; i < 7; i++) head.createDiv({ cls: "gcal-month-dow", text: dow.format(parseYmd(addDays(range.from, i))) });
 
-    const grid = wrap.createDiv("gcal-month-grid");
+    const grid = wrap.createDiv({ cls: "gcal-month-grid", attr: { "data-gcal-scroll": "month-grid" } });
     grid.style.setProperty("--gcal-rows", String(cells.length / 7));
     for (const c of cells) {
       const cell = grid.createDiv("gcal-month-cell");
