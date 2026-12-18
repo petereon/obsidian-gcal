@@ -1,0 +1,43 @@
+import { parse, stringify } from "yaml";
+import { instant, type EventRecord, type Store } from "./schema";
+
+export class StoreError extends Error {}
+
+export function parseStore(text: string): Store {
+  if (!text.trim()) return { version: 1, events: [] };
+  let doc: any;
+  try {
+    doc = parse(text);
+  } catch (e) {
+    throw new StoreError(`Invalid YAML: ${(e as Error).message}`);
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new StoreError("Store must be a mapping");
+  if (doc.version !== 1) throw new StoreError(`Unsupported store version: ${String(doc.version)}`);
+  if (!Array.isArray(doc.events)) throw new StoreError("`events` must be a list");
+  const events = doc.events.map((e: unknown): EventRecord => {
+    if (!e || typeof e !== "object" || Array.isArray(e)) throw new StoreError("Each event must be a mapping");
+    // defaults listed first so envelope keys keep a canonical order (id, ids, tags, ...)
+    const r = e as Partial<EventRecord>;
+    return { id: r.id, ids: [], tags: [], notes: "", reschedules: [], remote: null, ...r } as EventRecord;
+  });
+  return { version: 1, events };
+}
+
+// All-day instants are "date:YYYY-MM-DD"; map to midnight UTC so they order against timed ones.
+function sortKey(r: EventRecord): string {
+  const i = instant(r.start as any);
+  if (i === undefined) return "\uffff"; // no start: last
+  return i.startsWith("date:") ? `${i.slice(5)}T00:00:00.000Z` : i;
+}
+
+const LEADING_COMMENT = /^(?:#[^\n]*(?:\n|$))+/;
+
+export function serializeStore(store: Store, previousText?: string): string {
+  const events = [...store.events].sort((a, b) => {
+    const ka = sortKey(a), kb = sortKey(b);
+    return ka < kb ? -1 : ka > kb ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+  const body = stringify({ version: 1, events }, { lineWidth: 0, aliasDuplicateObjects: false });
+  const comment = previousText?.match(LEADING_COMMENT)?.[0] ?? "";
+  return comment && !comment.endsWith("\n") ? `${comment}\n${body}` : comment + body;
+}
