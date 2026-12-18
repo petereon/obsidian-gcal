@@ -1,0 +1,121 @@
+// Errors and sync status as text for people (no obsidian import, unit-tested). Every string here is fixed or comes from
+// our own error classes (GcalError messages are fixed texts plus a settings value); raw JS, parser, exec or network
+// error text never reaches a title or detail.
+import { hm } from "./calview";
+import { GcalError } from "./gcal";
+import { ymd } from "./range";
+import { StoreError } from "./store";
+
+/** action: what the status button does. settings = open this plugin's settings; retry = sync again. */
+export type HumanError = { title: string; detail?: string; action?: "settings" | "retry" | "none" };
+
+/** loading: before the plugin is ready (see main.ts onLayoutReady). lastOkAt: ms epoch of the last "ok" sync this session. */
+export type SyncStatus = { phase: "loading" | "idle" | "syncing" | "setup" | "error"; lastOkAt?: number; error?: HumanError };
+
+export const SETUP_NEEDED: HumanError = {
+  title: "Set up Google Calendar",
+  detail: "Set the gcloud path and quota project in the plugin settings.",
+  action: "settings",
+};
+
+export const BAD_PATH: HumanError = {
+  title: "Fix the events file path",
+  detail: "Set a valid events file path (.yaml or .yml, relative to the vault) in settings.",
+  action: "settings",
+};
+
+export const NOT_READY: HumanError = { title: "Still loading", detail: "Google Calendar Events is still loading; try again in a moment.", action: "retry" };
+
+export const CANT_REACH: HumanError = {
+  title: "Can't reach Google Calendar",
+  detail: "Check your internet connection, then press Sync. Nothing was changed.",
+  action: "retry",
+};
+
+const GENERIC: HumanError = {
+  title: "Something unexpected went wrong",
+  detail: "Nothing was changed. Try again; if it keeps happening, check the developer console (Ctrl/Cmd+Shift+I) and report it.",
+  action: "retry",
+};
+
+const VAULT: HumanError = {
+  title: "Couldn't read or write a file in the vault",
+  detail: "Nothing was changed. Check that the events file and its folder can be written, then try again.",
+  action: "retry",
+};
+
+const GCAL: Record<GcalError["kind"], [string, "settings" | "retry"]> = {
+  login: ["Google sign-in needed", "retry"], // fixed by a terminal command (in the detail), then Sync
+  no_gcloud: ["gcloud not found", "settings"],
+  api_disabled: ["Google Calendar API is not enabled", "settings"],
+  forbidden: ["No permission to use the quota project", "settings"],
+  no_project: ["Quota project not found", "settings"],
+  not_found: ["A calendar ID in settings was not found", "settings"],
+  transient: ["Google Calendar is not responding", "retry"],
+  other: ["Google Calendar request failed", "retry"],
+};
+
+const UNCHANGED = "Fix the events file; nothing was changed.";
+const STORE: Record<Exclude<StoreError["kind"], "yaml">, [string, string]> = {
+  shape: ["The events file has an unexpected structure", `It must start with "version: 1" and an "events:" list. ${UNCHANGED}`],
+  version: ["The events file has an unsupported version", `Only "version: 1" is supported. ${UNCHANGED}`],
+  events: ["The events file has no events list", `"events:" must be a list. ${UNCHANGED}`],
+  event: ["An entry in the events file isn't an event", `Each item under "events:" must be a mapping (key: value lines). ${UNCHANGED}`],
+  date: ["An event in the events file has an invalid date", `A start, end or original start time could not be read. ${UNCHANGED}`],
+};
+
+export function humanError(e: unknown): HumanError {
+  if (e instanceof GcalError) {
+    const [title, action] = GCAL[e.kind] ?? GCAL.other;
+    return { title, detail: e.message, action };
+  }
+  if (e instanceof StoreError) {
+    if (e.kind === "yaml") {
+      const at = e.line ? `Problem near line ${e.line}${e.col ? `, column ${e.col}` : ""}. ` : "";
+      return { title: "The events file isn't valid YAML", detail: `${at}Fix the file; nothing was changed.`, action: "retry" };
+    }
+    const [title, detail] = STORE[e.kind];
+    return { title, detail, action: "retry" };
+  }
+  const code = (e as { code?: unknown } | null | undefined)?.code;
+  if (typeof code === "string" && /^E[A-Z]+$/.test(code)) return VAULT; // Node fs errno (EACCES, ENOSPC, ...)
+  return GENERIC;
+}
+
+/** Error from the fetch phase of a sync: anything that is not a GcalError is a network failure (offline, DNS, TLS). */
+export const fetchError = (e: unknown): HumanError => (e instanceof GcalError ? humanError(e) : CANT_REACH);
+
+/** Some calendars failed while others synced. Title and action come from the first failure. */
+export function partialError(failed: { calendarId: string; err?: unknown }[]): HumanError {
+  const first = humanError(failed[0]?.err);
+  const title = failed.length === 1 ? first.title : `${failed.length} calendars didn't sync`;
+  return { title, detail: `Not synced: ${failed.map((f) => f.calendarId).join(", ")}. ${first.detail ?? ""}`.trim(), action: first.action };
+}
+
+export const noticeText = (h: HumanError): string => (h.detail ? `${h.title}. ${h.detail}` : h.title);
+
+/** Short toolbar text. Times are local; locale only affects the weekday name. */
+export function statusText(s: SyncStatus, now: number, locale?: string): string {
+  switch (s.phase) {
+    case "loading": return "Loading…";
+    case "syncing": return "Syncing…";
+    case "setup": return s.error?.title ?? SETUP_NEEDED.title;
+    case "error": return `Sync failed: ${s.error?.title ?? GENERIC.title}`;
+  }
+  if (s.lastOkAt === undefined) return "Not synced yet";
+  const min = Math.floor((now - s.lastOkAt) / 60_000);
+  if (min < 1) return "Synced just now";
+  if (min < 60) return `Synced ${min} min ago`;
+  const at = new Date(s.lastOkAt);
+  const time = hm(at.getHours() * 60 + at.getMinutes());
+  if (ymd(at) === ymd(new Date(now))) return `Synced today ${time}`;
+  return `Synced ${new Intl.DateTimeFormat(locale, { weekday: "short" }).format(at)} ${time}`;
+}
+
+/** What clicking the status does; undefined = plain text. */
+export function statusAction(s: SyncStatus): "settings" | "retry" | undefined {
+  if (s.phase === "setup") return "settings";
+  if (s.phase !== "error") return undefined;
+  const a = s.error?.action ?? "retry";
+  return a === "none" ? undefined : a;
+}

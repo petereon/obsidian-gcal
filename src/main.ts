@@ -238,7 +238,7 @@ export default class GcalEventsPlugin extends Plugin {
         try {
           return serializeStore(store, text);
         } catch (e) {
-          if (e instanceof RangeError) throw new StoreError("An event has an invalid date/time (start or end)");
+          if (e instanceof RangeError) throw new StoreError("date", "An event has an invalid date/time (start or end)");
           throw e;
         }
       });

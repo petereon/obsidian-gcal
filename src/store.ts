@@ -1,7 +1,12 @@
 import { parse, stringify } from "yaml";
 import { instant, type EventRecord, type Store } from "./schema";
 
-export class StoreError extends Error {}
+// kind: what is wrong, for humanize.ts; line/col: the YAML parser's position (1-based) when it has one.
+export class StoreError extends Error {
+  constructor(public kind: "yaml" | "shape" | "version" | "events" | "event" | "date", message: string, public line?: number, public col?: number) {
+    super(message);
+  }
+}
 
 export function parseStore(text: string): Store {
   if (!text.trim()) return { version: 1, events: [] };
@@ -9,13 +14,14 @@ export function parseStore(text: string): Store {
   try {
     doc = parse(text);
   } catch (e) {
-    throw new StoreError(`Invalid YAML: ${(e as Error).message}`);
+    const pos = (e as { linePos?: { line: number; col: number }[] }).linePos?.[0];
+    throw new StoreError("yaml", `Invalid YAML: ${(e as Error).message}`, pos?.line, pos?.col);
   }
-  if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new StoreError("Store must be a mapping");
-  if (doc.version !== 1) throw new StoreError(`Unsupported store version: ${String(doc.version)}`);
-  if (!Array.isArray(doc.events)) throw new StoreError("`events` must be a list");
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new StoreError("shape", "Store must be a mapping");
+  if (doc.version !== 1) throw new StoreError("version", `Unsupported store version: ${String(doc.version)}`);
+  if (!Array.isArray(doc.events)) throw new StoreError("events", "`events` must be a list");
   const events = doc.events.map((e: unknown): EventRecord => {
-    if (!e || typeof e !== "object" || Array.isArray(e)) throw new StoreError("Each event must be a mapping");
+    if (!e || typeof e !== "object" || Array.isArray(e)) throw new StoreError("event", "Each event must be a mapping");
     // defaults listed first so envelope keys keep a canonical order (id, ids, tags, ...)
     const r = e as Partial<EventRecord>;
     const out = { id: r.id, ids: [], tags: [], notes: "", reschedules: [], remote: null, ...r } as EventRecord;

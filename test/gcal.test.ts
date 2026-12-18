@@ -77,6 +77,23 @@ test("token never appears in errors", async () => {
   const ok: Exec = async () => ({ stdout: "ya29.SECRET\n" }); expect(await getToken("/x/gcloud", ok)).toBe("ya29.SECRET");
 });
 
+test("getToken: a missing or non-executable gcloud is no_gcloud, judged by err.code only", async () => {
+  for (const code of ["ENOENT", "EACCES"]) {
+    const exec: Exec = async () => { throw Object.assign(new Error("spawn ya29.SECRET"), { code, stderr: "ya29.SECRET" }); };
+    const err = (await getToken("/bad/gcloud", exec).catch((e: Error) => e)) as GcalError;
+    expect(err).toBeInstanceOf(GcalError);
+    expect(err.kind).toBe("no_gcloud");
+    expect(err.message).toContain("/bad/gcloud");
+    expect(err.message).toContain("Set the path in settings");
+    expect(err.message).not.toContain("SECRET");
+  }
+  // exit code, timeout, or a message that merely mentions ENOENT: still a login problem
+  for (const e of [Object.assign(new Error("x"), { code: 1 }), Object.assign(new Error("x"), { killed: true, code: null }), new Error("ENOENT"), null]) {
+    const err = (await getToken("/x/gcloud", async () => { throw e; }).catch((x: Error) => x)) as GcalError;
+    expect(err.kind).toBe("login");
+  }
+});
+
 test("getToken invokes gcloud with fixed args and a timeout", async () => {
   let call: [string, string[], { timeout: number }] | undefined;
   await getToken("/x/gcloud", async (f, a, o) => { call = [f, a, o]; return { stdout: "T" }; });

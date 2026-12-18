@@ -14,7 +14,7 @@ export function syncText(oldText: string, fetched: FetchedCalendar[], opts: Opts
     return { text: serializeStore(next, oldText), report };
   } catch (e) {
     // instant() throws RangeError on an unparsable dateTime; surface it as a store problem so nothing is written.
-    if (e instanceof RangeError) throw new StoreError("An event has an invalid date/time (start, end or originalStartTime)");
+    if (e instanceof RangeError) throw new StoreError("date", "An event has an invalid date/time (start, end or originalStartTime)");
     throw e;
   }
 }
@@ -56,13 +56,13 @@ export function titleIndex(store: Store): Map<string, string> {
   return m;
 }
 
-// listCalendars errors propagate (caller aborts); per-calendar errors become ok:false + a notice.
+// listCalendars errors propagate (caller aborts); per-calendar errors become ok:false + notify(human text, the error).
 export async function fetchAll(
   fetchJson: FetchJson,
   headers: Record<string, string>,
   calendarIds: string[],
   win: { timeMin: string; timeMax: string },
-  notify: (msg: string) => void,
+  notify: (msg: string, err: unknown, calendarId: string) => void,
   sleep?: Sleep,
 ): Promise<FetchedCalendar[]> {
   const list = await listCalendars(fetchJson, headers, sleep);
@@ -76,7 +76,7 @@ export async function fetchAll(
       out.push({ ...fc, primary: !!entry?.primary, accessRole: entry?.accessRole ?? fc.accessRole });
     } catch (e) {
       // Never echo raw error text: it may carry request headers.
-      notify(e instanceof GcalError ? e.message : `Could not fetch calendar ${id}`);
+      notify(e instanceof GcalError ? e.message : `Could not fetch calendar ${id}`, e, id);
       out.push({ calendarId: id, events: [], ok: false });
     }
   }

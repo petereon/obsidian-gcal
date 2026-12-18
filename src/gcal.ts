@@ -10,11 +10,11 @@ type Sleep = (ms: number) => Promise<void>;
 type Headers = Record<string, string>;
 
 const BASE = "https://www.googleapis.com/calendar/v3";
-const LOGIN_CMD =
+export const LOGIN_CMD =
   "gcloud auth application-default login --scopes=https://www.googleapis.com/auth/calendar.readonly,https://www.googleapis.com/auth/cloud-platform";
 
 export class GcalError extends Error {
-  constructor(public kind: "login" | "api_disabled" | "forbidden" | "no_project" | "not_found" | "transient" | "other", message: string) {
+  constructor(public kind: "login" | "no_gcloud" | "api_disabled" | "forbidden" | "no_project" | "not_found" | "transient" | "other", message: string) {
     super(message);
     this.name = "GcalError";
   }
@@ -28,8 +28,11 @@ const defaultExec: Exec = (file, args, opts) =>
 export async function getToken(gcloudPath: string, exec: Exec = defaultExec): Promise<string> {
   try {
     return (await exec(gcloudPath, ["auth", "application-default", "print-access-token"], { timeout: 20000 })).stdout.trim();
-  } catch {
-    // Deliberately drop the cause: stdout/stderr may contain the token.
+  } catch (e) {
+    // Deliberately drop the cause: stdout/stderr may contain the token. Only the spawn error code is read.
+    const code = (e as { code?: unknown } | null)?.code;
+    if (code === "ENOENT") throw new GcalError("no_gcloud", `gcloud was not found at ${gcloudPath}. Set the path in settings.`);
+    if (code === "EACCES") throw new GcalError("no_gcloud", `gcloud at ${gcloudPath} cannot be run (not an executable file). Set the path in settings.`);
     throw new GcalError("login", `Could not get a Google access token from gcloud. Run: ${LOGIN_CMD}`);
   }
 }
