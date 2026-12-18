@@ -18,7 +18,8 @@ export function reconcile(input: Store, fetched: FetchedCalendar[], opts: Opts):
   const taken = new Set(store.events.flatMap((r) => [r.id, ...r.ids]));
   const primary = new Map(fetched.map((f) => [f.calendarId, !!f.primary]));
   // Canonical preference: owner, then primary calendar, then whoever was seen first (ties keep the incumbent).
-  const rank = (cal: string, role?: string) => (role === "owner" ? 0 : primary.get(cal) ? 1 : 2);
+  // Google reports primary as owner too, so primary only breaks ties within a role tier.
+  const rank = (cal: string, role?: string) => (role === "owner" ? 0 : 2) + (primary.get(cal) ? 0 : 1);
 
   for (const fc of fetched) {
     for (const raw of fc.events) {

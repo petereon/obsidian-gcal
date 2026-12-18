@@ -77,3 +77,12 @@ test("cancelled event with no record is skipped", () => {
   const { store, report } = reconcile(emptyStore, [cal("c1", [gev({ status: "cancelled" })])], OPTS);
   expect(store.events).toHaveLength(0); expect(report.added).toEqual([]);
 });
+
+test("owned primary calendar beats owned secondary, either fetch order", () => {
+  for (const order of [["p","s"],["s","p"]]) {
+    const f = order.map(n => n === "p" ? cal("p",[gev({id:"a"})],{primary:true}) : cal("s",[gev({id:"b"})]));
+    const { store } = reconcile(emptyStore, f, OPTS);
+    expect(store.events).toHaveLength(1); expect(store.events[0].remote!.calendar_id).toBe("p");
+    expect(store.events[0].remote!.also_in).toEqual([{ calendar_id: "s", id: "b", etag: '"e1"' }]);
+  }
+});
