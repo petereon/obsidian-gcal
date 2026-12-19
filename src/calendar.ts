@@ -1,5 +1,5 @@
 import { type App, ItemView, Notice, sanitizeHTMLToDom, setIcon, TFile, type WorkspaceLeaf } from "obsidian";
-import { autoOpen, clock, dayTitle, duration, isPast, keepAttr, lookBackRange, monthTitle, shiftMonth, STRIP_TAGS, taskState } from "./calview";
+import { autoOpen, clock, dayDots, dayTitle, duration, isPast, keepAttr, lookBackRange, monthTitle, shiftMonth, STRIP_TAGS, taskState } from "./calview";
 import { liveText, SETUP_NEEDED, splitCommand, statusAction, statusText } from "./humanize";
 import { viewLocale } from "./locale";
 import { declined, descriptionKind, eventLabel, joinLinks, person, textToLines, whenText } from "./format";
@@ -322,8 +322,9 @@ export class CalendarView extends ItemView {
       if (c.day.slice(0, 7) !== month) cell.addClass("is-outside");
       cell.createSpan({ cls: "gcal-cell-num", text: String(date.getDate()) });
       const ticks = cell.createSpan({ cls: "gcal-ticks" });
-      for (const m of marks.slice(0, 5)) ticks.createSpan(m.open ? "gcal-tick is-open" : "gcal-tick");
-      if (marks.length > 5) ticks.createSpan({ cls: "gcal-tick-more", text: "+" });
+      const { dots, more } = dayDots(marks.map((m) => m.open));
+      for (const isOpen of dots) ticks.createSpan(isOpen ? "gcal-tick is-open" : "gcal-tick");
+      if (more) ticks.createSpan({ cls: "gcal-tick-more", text: "+" });
       cell.onclick = () => this.gcalPick(c.day);
       cell.onkeydown = (e) => {
         const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];

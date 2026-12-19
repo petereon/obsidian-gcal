@@ -50,6 +50,13 @@ export function duration(min: number): string {
 }
 
 /**
+ * A day cell's dots (true = open tasks). Up to four fit its width; past that, three and a "+", open ones first so
+ * a day that owes something never looks settled.
+ */
+export const dayDots = (open: boolean[]): { dots: boolean[]; more: boolean } =>
+  open.length <= 4 ? { dots: open, more: false } : { dots: [...open].sort((a, b) => Number(b) - Number(a)).slice(0, 3), more: true };
+
+/**
  * Which meeting the day page opens by itself. Today: of those running now, the one owing most (then the latest to start),
  * else the next to start. Otherwise, or when the day is over: the first that still has open tasks.
  */

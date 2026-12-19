@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { autoOpen, clock, dayTitle, duration, hm, isPast, keepAttr, lookBackRange, monthTitle, safeHref, shiftMonth, STRIP_TAGS, taskState } from "../src/calview";
+import { autoOpen, clock, dayDots, dayTitle, duration, hm, isPast, keepAttr, lookBackRange, monthTitle, safeHref, shiftMonth, STRIP_TAGS, taskState } from "../src/calview";
 import type { Occurrence } from "../src/layout";
 import type { EventRecord } from "../src/schema";
 
@@ -94,4 +94,11 @@ test("autoOpen: running meeting, else next, else the first that still owes somet
   expect(autoOpen(day, new Date(2026, 11, 16, 20, 0))).toBe("a"); // day over
   expect(autoOpen([item("x", "2026-12-18", 600, 660), item("y", "2026-12-18", 700, 760, 1)], now)).toBe("y");
   expect(autoOpen([item("x", "2026-12-18", 600, 660)], now)).toBeUndefined();
+});
+
+test("dayDots: up to four as they are, more as three with the open ones kept", () => {
+  expect(dayDots([])).toEqual({ dots: [], more: false });
+  expect(dayDots([false, true, false, false])).toEqual({ dots: [false, true, false, false], more: false });
+  expect(dayDots([false, false, false, false, false])).toEqual({ dots: [false, false, false], more: true });
+  expect(dayDots([false, false, false, false, false, false, true])).toEqual({ dots: [true, false, false], more: true });
 });
