@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { clock, hm, hourLabel, isPast, keepAttr, lookBackRange, nowLine, safeHref, scrollMinute, shiftAnchor, STRIP_TAGS, taskState, toolbarTitle, visibleRange } from "../src/calview";
+import { autoOpen, clock, dayTitle, duration, hm, isPast, keepAttr, lookBackRange, monthTitle, safeHref, shiftMonth, STRIP_TAGS, taskState } from "../src/calview";
 import type { Occurrence } from "../src/layout";
 import type { EventRecord } from "../src/schema";
 
@@ -25,38 +25,6 @@ test("keepAttr drops handlers, styles, resource urls and unsafe hrefs", () => {
 
 test("STRIP_TAGS covers embeds and active content", () => {
   for (const t of ["img", "iframe", "script", "style", "form", "input", "link", "object", "embed", "svg", "base", "meta"]) expect(STRIP_TAGS).toContain(t);
-});
-
-test("toolbarTitle: week within a month, across months, across years; month", () => {
-  expect(norm(toolbarTitle("week", "2026-12-18", "en-US"))).toBe("December 14 – 20, 2026");
-  expect(norm(toolbarTitle("week", "2026-12-02", "en-US"))).toBe("November 30 – December 6, 2026");
-  expect(norm(toolbarTitle("week", "2026-12-31", "en-US"))).toBe("December 28, 2026 – January 3, 2027");
-  expect(toolbarTitle("month", "2026-12-18", "en-US")).toBe("December 2026");
-});
-
-test("visibleRange and shiftAnchor", () => {
-  expect(visibleRange("week", "2026-12-18")).toEqual({ from: "2026-12-14", to: "2026-12-21" });
-  expect(visibleRange("month", "2026-12-18")).toEqual({ from: "2026-11-30", to: "2027-01-04" });
-  expect(shiftAnchor("week", "2026-12-18", 1)).toBe("2026-12-25");
-  expect(shiftAnchor("week", "2026-12-18", -1)).toBe("2026-12-11");
-  expect(shiftAnchor("month", "2026-12-31", 1)).toBe("2027-01-01");
-  expect(shiftAnchor("month", "2026-03-31", -1)).toBe("2026-02-01");
-});
-
-test("scrollMinute: earliest timed start of the week, else 07:00", () => {
-  expect(scrollMinute([])).toBe(420);
-  expect(scrollMinute([occ("2026-12-15", 0, 1440, { allDay: true })])).toBe(420);
-  expect(scrollMinute([occ("2026-12-15", 600, 660), occ("2026-12-17", 510, 540)])).toBe(510);
-  // the tail of an overnight event starts at an artificial 00:00
-  expect(scrollMinute([occ("2026-12-15", 0, 120, { continuesBefore: true }), occ("2026-12-16", 900, 960)])).toBe(900);
-});
-
-test("nowLine: position in today's column or null", () => {
-  const week = { from: "2026-12-14", to: "2026-12-21" };
-  expect(nowLine(week, new Date(2026, 11, 18, 12, 0))).toEqual({ col: 4, frac: 0.5 });
-  expect(nowLine(week, new Date(2026, 11, 14, 0, 0))).toEqual({ col: 0, frac: 0 });
-  expect(nowLine(week, new Date(2026, 11, 21, 9, 0))).toBeNull();
-  expect(nowLine(week, new Date(2026, 11, 13, 23, 59))).toBeNull();
 });
 
 test("taskState", () => {
@@ -86,12 +54,6 @@ test("clock: a time of day the locale's way", () => {
   expect(clock(13 * 60, "en-US")).toMatch(/^01:00\sPM$/);
 });
 
-test("hourLabel: no leading zero on a 12-hour locale, 24-hour ones keep theirs", () => {
-  expect(norm(hourLabel(9, "en-US"))).toBe("9 AM");
-  expect(norm(hourLabel(12, "en-US"))).toBe("12 PM");
-  expect(norm(hourLabel(9, "en-GB"))).toBe("09:00");
-});
-
 test("lookBackRange: reaches 35 days before a recurring meeting, unless the view has moved well past it", () => {
   const week = { from: "2026-12-21", to: "2026-12-28" };
   expect(lookBackRange(week, "2026-12-22")).toEqual({ from: "2026-11-17", to: "2026-12-28" });
@@ -104,9 +66,32 @@ test("lookBackRange: reaches 35 days before a recurring meeting, unless the view
   expect(lookBackRange(week, undefined)).toEqual(week);
 });
 
-test("narrow week view: days start at the anchor and step by the same count", () => {
-  expect(visibleRange("week", "2026-12-20", 3)).toEqual({ from: "2026-12-20", to: "2026-12-23" });
-  expect(visibleRange("month", "2026-12-18", 3)).toEqual(visibleRange("month", "2026-12-18"));
-  expect(shiftAnchor("week", "2026-12-30", 1, 3)).toBe("2027-01-02");
-  expect(norm(toolbarTitle("week", "2026-12-16", "en-US", 3))).toBe("December 16 – 18, 2026");
+test("month and day headings, and stepping by month", () => {
+  expect(monthTitle("2026-12-18", "en-US")).toBe("December 2026");
+  expect(dayTitle("2026-12-16", "en-US")).toBe("Wednesday, December 16");
+  expect(shiftMonth("2026-12-31", 1)).toBe("2027-01-01");
+  expect(shiftMonth("2026-03-31", -1)).toBe("2026-02-01");
+});
+
+test("duration in words", () => {
+  expect(duration(45)).toBe("45 minutes");
+  expect(duration(60)).toBe("1 hour");
+  expect(duration(150)).toBe("2 hours 30 minutes");
+  expect(duration(1)).toBe("1 minute");
+});
+
+test("autoOpen: running meeting, else next, else the first that still owes something", () => {
+  const item = (id: string, day: string, start: number, end: number, owed = 0, extra: Partial<Occurrence> = {}) =>
+    ({ o: occ(day, start, end, { rec: { id } as EventRecord, ...extra }), owed });
+  const now = new Date(2026, 11, 16, 10, 40);
+  const today = "2026-12-16";
+  const day = [item("a", today, 540, 570, 1), item("b", today, 600, 660), item("c", today, 780, 840, 2)];
+  expect(autoOpen(day, now)).toBe("b");
+  expect(autoOpen([item("late", today, 630, 690), item("owes", today, 600, 660, 3)], now)).toBe("owes"); // both running
+  expect(autoOpen([item("early", today, 600, 660), item("late", today, 630, 690)], now)).toBe("late");
+  expect(autoOpen([day[0], day[2]], now)).toBe("c"); // nothing running: the next one, owed or not
+  expect(autoOpen([item("allday", today, 0, 1440, 0, { allDay: true }), day[2]], now)).toBe("c");
+  expect(autoOpen(day, new Date(2026, 11, 16, 20, 0))).toBe("a"); // day over
+  expect(autoOpen([item("x", "2026-12-18", 600, 660), item("y", "2026-12-18", 700, 760, 1)], now)).toBe("y");
+  expect(autoOpen([item("x", "2026-12-18", 600, 660)], now)).toBeUndefined();
 });

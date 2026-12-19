@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { calendarColor, monthCells, occurrences, packDay, weekAllDay, type Occurrence } from "../src/layout";
+import { calendarColor, monthCells, occurrences, type Occurrence } from "../src/layout";
 import type { EventRecord } from "../src/schema";
 
 const iso = (y: number, m: number, d: number, h = 0, mi = 0) => new Date(y, m - 1, d, h, mi).toISOString();
@@ -85,58 +85,14 @@ test("occurrences: DST day uses local wall minutes", () => {
   expect(late.map((x) => [x.day, x.startMin, x.endMin])).toEqual([["2026-10-25", 1320, 1440], ["2026-10-26", 0, 120]]);
 });
 
-test("packDay: overlap → two columns", () => {
-  const p = packDay([occ({ startMin: 600, endMin: 660 }), occ({ startMin: 630, endMin: 700 })]);
-  expect(p.map((x) => [x.col, x.cols])).toEqual([[0, 2], [1, 2]]);
-});
-
-test("packDay: chain cluster", () => {
-  const p = packDay([occ({ startMin: 600, endMin: 660 }), occ({ startMin: 650, endMin: 720 }), occ({ startMin: 700, endMin: 760 })]);
-  expect(new Set(p.map((x) => x.cols)).size).toBe(1);
-  expect(p[0].cols).toBeGreaterThanOrEqual(2);
-  expect(p[0].col).not.toBe(p[1].col);
-  expect(p[1].col).not.toBe(p[2].col);
-});
-
-test("packDay: non-overlapping and back-to-back", () => {
-  const p = packDay([occ({ startMin: 600, endMin: 660 }), occ({ startMin: 660, endMin: 720 }), occ({ startMin: 900, endMin: 960 })]);
-  expect(p.map((x) => [x.col, x.cols])).toEqual([[0, 1], [0, 1], [0, 1]]);
-});
-
-test("packDay: clusters are isolated", () => {
-  const p = packDay([occ({ startMin: 540, endMin: 600 }), occ({ startMin: 570, endMin: 630 }), occ({ startMin: 720, endMin: 780 })]);
-  expect(p.map((x) => [x.col, x.cols])).toEqual([[0, 2], [1, 2], [0, 1]]);
-});
-
-test("packDay: equal starts ordered by id, all-day excluded", () => {
-  const a = rec({}), b = rec({});
-  const p = packDay([occ({ rec: b, startMin: 600, endMin: 660 }), occ({ rec: a, startMin: 600, endMin: 660 }), occ({ allDay: true, startMin: 0, endMin: 1440 })]);
-  expect(p.map((x) => x.rec)).toEqual([a, b]);
-  expect(p.map((x) => x.col)).toEqual([0, 1]);
-});
-
-test("monthCells: count, order, cap", () => {
+test("monthCells: one cell per day, all-day first, then by start", () => {
   const r = { from: "2026-12-14", to: "2026-12-21" };
   const occs = [occ({ startMin: 900, endMin: 960 }), occ({ startMin: 600, endMin: 660 }), occ({ allDay: true, startMin: 0, endMin: 1440 }), occ({ startMin: 700, endMin: 760 })];
-  const cells = monthCells(occs, r, 2);
+  const cells = monthCells(occs, r);
   expect(cells).toHaveLength(7);
   const fri = cells.find((c) => c.day === "2026-12-18")!;
-  expect(fri.items).toHaveLength(2);
-  expect(fri.items[0].allDay).toBe(true);
-  expect(fri.items[1].startMin).toBe(600);
-  expect(fri.more).toBe(2);
-  expect(cells[0]).toEqual({ day: "2026-12-14", items: [], more: 0 });
-});
-
-test("weekAllDay: clipped span and rows", () => {
-  const week = { from: "2027-01-04", to: "2027-01-11" };
-  const long = allDay("2027-01-07", "2027-01-12"), over = allDay("2027-01-08", "2027-01-09"), apart = allDay("2027-01-04", "2027-01-05");
-  const bars = weekAllDay(occurrences([long, over, apart], { from: "2027-01-01", to: "2027-01-20" }), week);
-  const b = (r: EventRecord) => bars.find((x) => x.rec === r)!;
-  expect(b(long)).toMatchObject({ startCol: 3, span: 4, continuesBefore: false, continuesAfter: true });
-  expect(b(over).row).not.toBe(b(long).row);
-  expect(b(apart)).toMatchObject({ startCol: 0, span: 1, row: 0 });
-  expect(b(long).row).toBe(0);
+  expect(fri.items.map((o) => [o.allDay, o.startMin])).toEqual([[true, 0], [false, 600], [false, 700], [false, 900]]);
+  expect(cells[0]).toEqual({ day: "2026-12-14", items: [] });
 });
 
 test("calendarColor", () => {

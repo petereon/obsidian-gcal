@@ -1,9 +1,7 @@
 // Pure helpers for the calendar view (no obsidian import, unit-tested).
 import type { Occurrence } from "./layout";
 import { viewHourCycle, viewLocale } from "./locale";
-import { addDays, monthGrid, parseYmd, type Range, weekRange, ymd } from "./range";
-
-export type Mode = "week" | "month";
+import { addDays, parseYmd, type Range, ymd } from "./range";
 
 /** Allow-list for description links: http(s) and mailto only. Anything else (javascript:, data:, relative, //host) is dropped. */
 export const safeHref = (href: string): boolean => /^(https?:\/\/|mailto:)/i.test(href.trim());
@@ -21,10 +19,6 @@ export function keepAttr(tag: string, name: string, value: string): boolean {
   return KEEP_ATTRS.has(n);
 }
 
-/** Week view: the Monday week around `anchor`, or in a narrow pane `days` days starting at `anchor`. Month view: the grid. */
-export const visibleRange = (mode: Mode, anchor: string, days = 7): Range =>
-  mode === "month" ? monthGrid(anchor) : days === 7 ? weekRange(anchor) : { from: anchor, to: addDays(anchor, days) };
-
 /**
  * The range to ask the loader for: `visible`, reaching back 35 days before `day`, the selected recurring meeting's (a
  * monthly one's previous occurrence lies outside the view's ± 14 days). The loader keeps only the newest request, so
@@ -36,33 +30,35 @@ export function lookBackRange(visible: Range, day: string | undefined): Range {
   return back < visible.from ? { from: back, to: visible.to } : visible;
 }
 
-/** By the days shown in week view, or to the 1st of the previous/next month. */
-export function shiftAnchor(mode: Mode, anchor: string, dir: 1 | -1, days = 7): string {
-  const d = parseYmd(anchor);
-  return ymd(mode === "week" ? new Date(d.getFullYear(), d.getMonth(), d.getDate() + days * dir) : new Date(d.getFullYear(), d.getMonth() + dir, 1));
+/** To the 1st of the previous or next month. */
+export function shiftMonth(day: string, dir: 1 | -1): string {
+  const d = parseYmd(day);
+  return ymd(new Date(d.getFullYear(), d.getMonth() + dir, 1));
 }
 
-/** "December 14 – 20, 2026" / "December 2026", in `locale`. */
-export function toolbarTitle(mode: Mode, anchor: string, locale: string | undefined = viewLocale, days = 7): string {
-  if (mode === "month") return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(parseYmd(anchor));
-  const r = visibleRange(mode, anchor, days);
-  const last = parseYmd(r.to);
-  last.setDate(last.getDate() - 1);
-  return new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", year: "numeric" }).formatRange(parseYmd(r.from), last);
+/** "December 2026" */
+export const monthTitle = (day: string, locale: string | undefined = viewLocale): string =>
+  new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(parseYmd(day));
+/** "Wednesday, December 16" */
+export const dayTitle = (day: string, locale: string | undefined = viewLocale): string =>
+  new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric" }).format(parseYmd(day));
+
+/** "45 minutes", "1 hour", "2 hours 30 minutes" */
+export function duration(min: number): string {
+  const part = (n: number, unit: string) => (n ? `${n} ${unit}${n === 1 ? "" : "s"}` : "");
+  return [part(Math.floor(min / 60), "hour"), part(min % 60, "minute")].filter(Boolean).join(" ") || "0 minutes";
 }
 
-/** Minute of day to scroll the week grid to: earliest real timed start (not the 00:00 tail of an overnight event), else 07:00. */
-export function scrollMinute(occs: Occurrence[]): number {
-  const starts = occs.filter((o) => !o.allDay && !o.continuesBefore).map((o) => o.startMin);
-  return starts.length ? Math.min(...starts) : 420;
-}
-
-/** Now-line position: column index in `week` and fraction of the day, or null when today is not visible. */
-export function nowLine(week: Range, now: Date): { col: number; frac: number } | null {
-  const today = ymd(now);
-  if (today < week.from || today >= week.to) return null;
-  const col = Math.round((parseYmd(today).getTime() - parseYmd(week.from).getTime()) / 86_400_000);
-  return { col, frac: (now.getHours() * 60 + now.getMinutes()) / 1440 };
+/**
+ * Which meeting the day page opens by itself. Today: of those running now, the one owing most (then the latest to start),
+ * else the next to start. Otherwise, or when the day is over: the first that still has open tasks.
+ */
+export function autoOpen(items: { o: Occurrence; owed: number }[], now: Date): string | undefined {
+  const today = ymd(now), m = now.getHours() * 60 + now.getMinutes();
+  const timed = items.filter(({ o }) => !o.allDay && o.day === today);
+  const running = timed.filter(({ o }) => o.startMin <= m && m < o.endMin).sort((a, b) => a.owed - b.owed || a.o.startMin - b.o.startMin).pop();
+  const next = timed.filter(({ o }) => o.startMin > m).sort((a, b) => a.o.startMin - b.o.startMin || b.owed - a.owed)[0];
+  return (running ?? next ?? items.find((i) => i.owed > 0))?.o.rec.id;
 }
 
 export type TaskState = "none" | "open" | "done";
@@ -80,6 +76,3 @@ export const hm = (min: number): string => `${pad(Math.floor(min / 60))}:${pad(m
 /** A time of day for display, in the user's locale (`hm` is the fixed 24-hour form). */
 export const clock = (min: number, locale: string | undefined = viewLocale): string =>
   new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: viewHourCycle }).format(new Date(2000, 0, 1, 0, min));
-/** Week grid hour label: "09:00" on a 24-hour clock, "9 AM" on a 12-hour one. */
-export const hourLabel = (h: number, locale: string | undefined = viewLocale): string =>
-  clock(h * 60, locale).replace(/:00(?=\s)/, "").replace(/^0(?=\d\s)/, "");
