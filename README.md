@@ -9,7 +9,7 @@ Syncs Google Calendar into one YAML file in your vault, shows it as a week or mo
 
 Desktop only (`isDesktopOnly: true`, Obsidian 1.4.0 or newer). Sync runs the `gcloud` command line tool to get an access token, which needs Node and a local process; that does not exist on mobile.
 
-## Unreleased
+## Changes in 0.3.0
 
 - The calendar toolbar has a **Sync** button and a status text (Syncing…, Synced 5 min ago, Sync failed: …, Set up Google Calendar).
 - Errors are shown as plain sentences that say what to do, in the toolbar (hover for details); automatic syncs no longer pop a notice for every failed tick.
