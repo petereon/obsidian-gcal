@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { frontmatterRefs, parseInlineRefLines, parseInlineRefs, parseTaskRefs, RefIndex, refPreview, type TaskRef } from "../src/refs";
+import { frontmatterRefs, parseInlineRefLines, parseInlineRefs, parseTaskRefs, RefIndex, refPreview, type TaskRef, toggleTaskLine } from "../src/refs";
 
 test("inline refs: variants, dedupe, order", () => {
   expect(parseInlineRefs("a [event:: evt-aaaaaaaa] b [event::evt-bbbbbbbb ] c [event:: evt-aaaaaaaa]")).toEqual(["evt-aaaaaaaa", "evt-bbbbbbbb"]);
@@ -250,4 +250,59 @@ test("refPreview: markers dropped, whitespace collapsed, truncated", () => {
   const long = "x".repeat(100);
   expect(refPreview(long)).toBe(`${"x".repeat(79)}…`);
   expect(refPreview("y".repeat(80))).toBe("y".repeat(80));
+});
+
+// the TaskRef parseTaskRefs would report for line `line` of `text` (as the calendar passes it back)
+const ref = (text: string, line: number, id = A): TaskRef => parseTaskRefs(text, [id]).find((x) => x.line === line)!;
+const flip = (text: string, line: number, done: boolean, task = ref(text, line)) => toggleTaskLine(text, task, done);
+
+test("toggle: flips only the checkbox char for every marker form", () => {
+  for (const [open, closed] of [["- [ ] a", "- [x] a"], ["* [ ] a", "* [x] a"], ["+ [ ] a", "+ [x] a"], ["1. [ ] a", "1. [x] a"], ["12) [ ] a", "12) [x] a"]]) {
+    expect(flip(`${open} [event:: ${A}]`, 0, true)).toEqual({ ok: true, text: `${closed} [event:: ${A}]` });
+    expect(flip(`${closed} [event:: ${A}]`, 0, false)).toEqual({ ok: true, text: `${open} [event:: ${A}]` });
+  }
+});
+
+test("toggle: nested and tab indent, other lines and the rest of the line untouched", () => {
+  const text = `# h\n- [ ] parent\n    - [ ]  child  [event:: ${A}] [done:: 2026-01-01 10:00]\n\t* [ ] tab [event:: ${A}]\n`;
+  expect(flip(text, 2, true)).toEqual({ ok: true, text: text.replace("    - [ ]  child", "    - [x]  child") });
+  expect(flip(text, 3, true)).toEqual({ ok: true, text: text.replace("\t* [ ] tab", "\t* [x] tab") });
+});
+
+test("toggle: CRLF stays CRLF", () => {
+  const text = `a\r\n- [ ] t [event:: ${A}]\r\nb\r\n`;
+  expect(flip(text, 1, true)).toEqual({ ok: true, text: `a\r\n- [x] t [event:: ${A}]\r\nb\r\n` });
+});
+
+test("toggle: already in the wanted state returns the text unchanged; [X] counts as done and unchecks to a space", () => {
+  const done = `- [x] t [event:: ${A}]`, open = `- [ ] t [event:: ${A}]`, upper = `- [X] t [event:: ${A}]`;
+  expect(flip(done, 0, true)).toEqual({ ok: true, text: done });
+  expect(flip(open, 0, false)).toEqual({ ok: true, text: open });
+  expect(flip(upper, 0, true)).toEqual({ ok: true, text: upper });
+  expect(flip(upper, 0, false)).toEqual({ ok: true, text: open });
+});
+
+test("toggle: drift guard returns moved and nothing else", () => {
+  const text = `x\n- [ ] call vendor [event:: ${A}]\ny`;
+  const task = ref(text, 1);
+  expect(task.text).toBe("call vendor");
+  const moved = { ok: false, reason: "moved" } as const;
+  expect(toggleTaskLine(text.replace("call vendor", "call client"), task, true)).toEqual(moved); // edited
+  expect(toggleTaskLine(`new\n${text}`, task, true)).toEqual(moved); // shifted down
+  expect(toggleTaskLine("x", task, true)).toEqual(moved); // line deleted
+  expect(toggleTaskLine(text.replace("- [ ] call", "- call"), task, true)).toEqual(moved); // now a plain bullet
+  expect(toggleTaskLine(`x\n\`\`\`\n- [ ] call vendor [event:: ${A}]\n\`\`\``, { ...task, line: 2 }, true)).toEqual(moved); // now inside code
+  expect(toggleTaskLine(text, { ...task, line: -1 }, true)).toEqual(moved);
+});
+
+test("toggle: whitespace and markers in the task text normalised like parseTaskRefs; code spans kept", () => {
+  const text = `- [ ] run \`[event:: ${B}]\`   now [event:: ${A}] [event:: ${B}]`;
+  const task = ref(text, 0);
+  expect(task.text).toBe(`run \`[event:: ${B}]\` now`);
+  expect(toggleTaskLine(text, task, true)).toEqual({ ok: true, text: text.replace("- [ ]", "- [x]") });
+  expect(toggleTaskLine(text, { ...task, text: "run now" }, true)).toEqual({ ok: false, reason: "moved" });
+});
+
+test("toggle: property-linked task (no inline ref) can be toggled", () => {
+  expect(flip("- [ ] plain", 0, true)).toEqual({ ok: true, text: "- [x] plain" });
 });

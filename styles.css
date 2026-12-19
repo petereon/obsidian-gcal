@@ -319,16 +319,16 @@
   align-items: baseline;
   padding: var(--size-2-2) var(--size-4-1);
   border-radius: var(--radius-s);
-  cursor: pointer;
 }
 .gcal-cal .gcal-task:hover { background: var(--background-modifier-hover); }
-.gcal-cal .gcal-task:focus-visible,
+.gcal-cal .gcal-task input.task-list-item-checkbox { margin: 0; cursor: pointer; accent-color: var(--interactive-accent); }
+.gcal-cal .gcal-task-open { display: flex; flex-direction: column; min-width: 0; border-radius: var(--radius-s); cursor: pointer; }
+.gcal-cal .gcal-task-open:focus-visible,
+.gcal-cal .gcal-task input.task-list-item-checkbox:focus-visible,
 .gcal-cal .gcal-cal-detail a:focus-visible { box-shadow: 0 0 0 2px var(--background-modifier-border-focus); }
-/* read-only glyph: no pointer events so a click lands on the row */
-.gcal-cal .gcal-task input.task-list-item-checkbox:disabled { pointer-events: none; opacity: 1; margin: 0; grid-row: span 2; }
 .gcal-cal .gcal-task-text { overflow-wrap: anywhere; }
 .gcal-cal .gcal-task.is-done .gcal-task-text { text-decoration: line-through; color: var(--text-faint); }
-.gcal-cal .gcal-task-path { grid-column: 2; font-size: var(--font-ui-smaller); color: var(--text-muted); overflow-wrap: anywhere; }
+.gcal-cal .gcal-task-path { font-size: var(--font-ui-smaller); color: var(--text-muted); overflow-wrap: anywhere; }
 
 @media (prefers-reduced-motion: reduce) {
   .gcal-cal * { transition: none; animation: none; scroll-behavior: auto; }

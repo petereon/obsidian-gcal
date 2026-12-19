@@ -3,7 +3,7 @@ import { authHeaders, type FetchJson, GcalError, getToken, listCalendars } from 
 import { BAD_PATH, fetchError, type HumanError, humanError, NOT_READY, noticeText, partialError, SETUP_NEEDED, type SyncStatus } from "./humanize";
 import { CALENDAR_VIEW, CalendarView } from "./calendar";
 import { EventSuggestModal, LocalEventModal } from "./modals";
-import { frontmatterRefs, parseInlineRefLines, parseInlineRefs, parseTaskRefs, RefIndex } from "./refs";
+import { frontmatterRefs, parseInlineRefLines, parseInlineRefs, parseTaskRefs, RefIndex, type TaskRef, toggleTaskLine } from "./refs";
 import type { Report } from "./reconcile";
 import { displayTitle, type EventRecord, newId, type Store } from "./schema";
 import { defaultSettings, GcalSettingTab, type Settings } from "./settings";
@@ -287,6 +287,38 @@ export default class GcalEventsPlugin extends Plugin {
     }
     await this.loadStore();
     return true;
+  }
+
+  // Detail-panel checkbox: flips only the checkbox character in the note (done stamps, recurrence: the user's tasks
+  // plugin). Verified against the current text inside vault.process; on any mismatch the text is returned unchanged.
+  // true = written (the metadataCache "changed" handler re-indexes and redraws); false = the caller reverts its checkbox.
+  async gcalToggleTask(path: string, task: TaskRef, wantDone: boolean): Promise<boolean> {
+    if (!this.loadState.ready) {
+      new Notice("Still loading, try again in a moment.");
+      return false;
+    }
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile)) {
+      new Notice(`Couldn't find ${path}; it may have been moved or deleted.`);
+      return false;
+    }
+    let moved = false;
+    try {
+      await this.app.vault.process(file, (text) => {
+        const r = toggleTaskLine(text, task, wantDone);
+        moved = !r.ok;
+        return r.ok ? r.text : text;
+      });
+    } catch (e) {
+      console.error("gcal-events: could not update a task", e);
+      new Notice(`Couldn't update the task in ${file.basename}. Nothing was changed; try again.`);
+      return false;
+    }
+    if (!moved) return true;
+    new Notice("That task has changed in the note; reopened the list.");
+    await this.gcalIndexFile(file).catch(() => {});
+    this.renderCalendars();
+    return false;
   }
 
   // Note ids, tasks and inline-reference lines of one note, all from the same text.

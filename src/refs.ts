@@ -75,6 +75,23 @@ export function parseTaskRefs(text: string, noteIds: string[] = []): TaskRef[] {
   return tasks;
 }
 
+const CHECKBOX = /^(\s*(?:[-*+]|\d+[.)])\s+\[)( |x|X)\]/;
+
+/**
+ * Sets the checkbox of `task` to done or open. Only the checkbox character changes; line endings and everything else
+ * stay byte-identical (a done stamp, recurrence etc. are left to the user's tasks plugin). If line `task.line` is no
+ * longer that task (edited, moved, deleted, inside code now), returns "moved" and nothing should be written.
+ */
+export function toggleTaskLine(text: string, task: TaskRef, wantDone: boolean): { ok: true; text: string } | { ok: false; reason: "moved" } {
+  // same parse, normalisation and code rules as the index; [task.id] makes any checkbox on the line count
+  if (!parseTaskRefs(text, [task.id]).some((t) => t.line === task.line && t.text === task.text)) return { ok: false, reason: "moved" };
+  const lines = text.split("\n"); // "\r" stays on its line, so CRLF files stay CRLF
+  const line = lines[task.line];
+  if ((line.match(CHECKBOX)![2] !== " ") === wantDone) return { ok: true, text };
+  lines[task.line] = line.replace(CHECKBOX, (_, pre: string) => `${pre}${wantDone ? "x" : " "}]`);
+  return { ok: true, text: lines.join("\n") };
+}
+
 export function frontmatterRefs(fm: Record<string, unknown> | undefined): string[] {
   const ids = new Set<string>();
   for (const key of ["event", "events"]) {

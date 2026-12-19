@@ -468,14 +468,28 @@ export class CalendarView extends ItemView {
     if (!tasks.length) el.createDiv({ cls: "gcal-detail-empty", text: "No tasks reference this event." });
     const list = tasks.length ? el.createDiv("gcal-tasks") : el;
     for (const { path, task } of tasks) {
-      const t = list.createDiv({ cls: "gcal-task", attr: { tabindex: "0", role: "button", "aria-label": `${task.done ? "Done" : "Open"} task: ${task.text} (${path})` } });
+      const key = `${task.line}|${path}`;
+      const t = list.createDiv("gcal-task");
       if (task.done) t.addClass("is-done");
-      const box = t.createEl("input", { type: "checkbox", cls: "task-list-item-checkbox", attr: { tabindex: "-1", "aria-hidden": "true" } });
+      // the checkbox writes only its own character to the note; the text next to it opens the note (separate targets)
+      const box = t.createEl("input", { type: "checkbox", cls: "task-list-item-checkbox", attr: { "aria-label": `Done: ${task.text}`, "data-gcal-key": `task-box|${key}` } });
       box.checked = task.done;
-      box.disabled = true;
-      t.createSpan({ cls: "gcal-task-text", text: task.text });
-      t.createSpan({ cls: "gcal-task-path", text: path });
-      activate(t, () => openNote(this.app, path, task.line));
+      let busy = false;
+      box.onchange = async () => {
+        const want = box.checked;
+        if (busy) return void (box.checked = !want); // a write for this task is still running
+        busy = true;
+        t.toggleClass("is-done", want); // optimistic; the redraw after the note changes shows the indexed state
+        if (!(await this.plugin.gcalToggleTask(path, task, want))) {
+          box.checked = !want;
+          t.toggleClass("is-done", !want);
+        }
+        busy = false;
+      };
+      const open = t.createDiv({ cls: "gcal-task-open", attr: { tabindex: "0", role: "button", "aria-label": `Open in note: ${task.text} (${path})`, "data-gcal-key": `task|${key}` } });
+      open.createSpan({ cls: "gcal-task-text", text: task.text });
+      open.createSpan({ cls: "gcal-task-path", text: path });
+      activate(open, () => openNote(this.app, path, task.line));
     }
 
     el.createEl("h4", { text: "Notes" });
