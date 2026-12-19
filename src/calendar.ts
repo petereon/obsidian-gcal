@@ -5,7 +5,8 @@ import { declined, descriptionKind, joinLinks, person, textToLines, whenText } f
 import { calendarColor, monthCells, occurrences, packDay, weekAllDay } from "./layout";
 import type GcalEventsPlugin from "./main";
 import { addDays, missingParts, monthGrid, parseYmd, weekRange, ymd } from "./range";
-import { refPreview } from "./refs";
+import { earlierOccurrences } from "./meeting";
+import { refPreview, type TaskRef } from "./refs";
 import { displayTitle, type EventRecord, type GTime } from "./schema";
 
 export const CALENDAR_VIEW = "gcal-events-calendar";
@@ -434,11 +435,24 @@ export class CalendarView extends ItemView {
 
   private select(id: string | undefined) {
     this.selected = id;
+    this.gcalLookBack();
     this.gcalBodyEl?.querySelectorAll<HTMLElement>(".gcal-ev").forEach((e) => e.toggleClass("is-selected", !!id && e.dataset.gcalId === id));
     if (this.gcalDetailEl) {
       this.renderDetail();
       this.gcalDetailEl.scrollTop = 0;
     }
+  }
+
+  // A monthly meeting's previous occurrence lies outside the view's ± 14 days: ask for 35 more days before it (only
+  // what is missing is fetched). The range reaches to the visible end so it cannot displace the view's own request.
+  private gcalLookBack() {
+    const rec = this.selectedRecord();
+    if (!rec?.remote?.recurring_event_id) return;
+    const s = rec.start as GTime | undefined;
+    const start = new Date(s?.dateTime ?? `${s?.date}T00:00`);
+    if (Number.isNaN(start.getTime())) return;
+    const visible = visibleRange(this.mode, this.anchor), back = addDays(ymd(start), -35);
+    this.plugin.ensureLoaded({ from: back < visible.from ? back : visible.from, to: visible.to });
   }
 
   private renderDetail() {
@@ -495,8 +509,43 @@ export class CalendarView extends ItemView {
 
     el.createEl("h4", { text: "Tasks" });
     const tasks = this.plugin.refs.tasksFor(r.id);
-    if (!tasks.length) el.createDiv({ cls: "gcal-detail-empty", text: "No tasks reference this event." });
-    const list = tasks.length ? el.createDiv("gcal-tasks") : el;
+    if (tasks.length) this.gcalTaskList(el, tasks);
+    else el.createDiv({ cls: "gcal-detail-empty", text: "No tasks reference this event." });
+
+    el.createEl("h4", { text: "Notes" });
+    const refs = this.gcalNoteRefs(r.id, tasks);
+    if (refs.length) this.gcalNoteList(el, refs);
+    else el.createDiv({ cls: "gcal-detail-empty", text: "No notes reference this event." });
+
+    this.gcalLastTime(el, r, tasks, refs);
+  }
+
+  // an inline reference on a line already listed as a task of this event is not repeated; property-only rows stay
+  private gcalNoteRefs(id: string, tasks: { path: string; task: TaskRef }[]): { path: string; line?: number }[] {
+    const taskLines = new Set(tasks.map(({ path, task }) => `${task.line}|${path}`));
+    return this.plugin.refs.refsFor(id).filter((x) => x.line === undefined || !taskLines.has(`${x.line}|${x.path}`));
+  }
+
+  // Recurring meetings: the latest earlier occurrence that left something behind, with its open tasks and notes.
+  // Rows already listed for this occurrence are not repeated.
+  private gcalLastTime(el: HTMLElement, rec: EventRecord, tasks: { path: string; task: TaskRef }[], refs: { path: string; line?: number }[]) {
+    const lines = new Set(tasks.map(({ path, task }) => `${task.line}|${path}`));
+    const noted = new Set(refs.map((x) => `${x.line ?? ""}|${x.path}`));
+    for (const prev of earlierOccurrences(this.plugin.events(), rec)) {
+      const all = this.plugin.refs.tasksFor(prev.id);
+      const open = all.filter(({ path, task }) => !task.done && !lines.has(`${task.line}|${path}`));
+      const notes = this.gcalNoteRefs(prev.id, all).filter((x) => !noted.has(`${x.line ?? ""}|${x.path}`));
+      if (!open.length && !notes.length) continue;
+      el.createEl("h4", { text: "Last time" });
+      el.createDiv({ cls: "gcal-detail-empty", text: whenText(prev) });
+      if (open.length) this.gcalTaskList(el, open);
+      if (notes.length) this.gcalNoteList(el, notes);
+      return;
+    }
+  }
+
+  private gcalTaskList(el: HTMLElement, tasks: { path: string; task: TaskRef }[]) {
+    const list = el.createDiv("gcal-tasks");
     for (const { path, task } of tasks) {
       const key = `${task.line}|${path}`;
       const t = list.createDiv("gcal-task");
@@ -521,12 +570,9 @@ export class CalendarView extends ItemView {
       open.createSpan({ cls: "gcal-task-path", text: path });
       activate(open, () => openNote(this.app, path, task.line));
     }
+  }
 
-    el.createEl("h4", { text: "Notes" });
-    // an inline reference on a line already listed as a task of this event is not repeated; property-only rows stay
-    const taskLines = new Set(tasks.map(({ path, task }) => `${task.line}|${path}`));
-    const refs = this.plugin.refs.refsFor(r.id).filter((x) => x.line === undefined || !taskLines.has(`${x.line}|${x.path}`));
-    if (!refs.length) return void el.createDiv({ cls: "gcal-detail-empty", text: "No notes reference this event." });
+  private gcalNoteList(el: HTMLElement, refs: { path: string; line?: number }[]) {
     const ul = el.createEl("ul", { cls: "gcal-detail-notes" });
     const previews = new Map<string, { line: number; out: HTMLElement }[]>();
     for (const { path, line } of refs) {
