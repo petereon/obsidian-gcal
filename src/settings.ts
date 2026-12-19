@@ -31,6 +31,7 @@ const SETUP = [
 
 export class GcalSettingTab extends PluginSettingTab {
   private calendars: { id: string; summary: string; primary?: boolean }[] = [];
+  private gcalCommitPath?: () => Promise<void>; // applies a typed events-file path; also run when settings close
 
   constructor(app: App, private plugin: GcalEventsPlugin) {
     super(app, plugin);
@@ -64,10 +65,18 @@ export class GcalSettingTab extends PluginSettingTab {
 
     new Setting(containerEl).setName("Events file")
       .setDesc("Vault-relative path ending in .yaml or .yml (no leading /, no .. or empty segments). Invalid paths are never written.")
-      .addText((t) => t.setValue(s.yamlPath).onChange(async (v) => {
-        s.yamlPath = v.trim(); this.plugin.clearLoaded(); await saveConn();
-        if (validYamlPath(s.yamlPath)) void this.plugin.loadStore();
-      }));
+      .addText((t) => {
+        // Applied on commit (blur, Enter, settings closed), never per keystroke: an intermediate value such as "J/events.yaml"
+        // is a valid path, and a sync to it would create that folder and file.
+        t.setValue(s.yamlPath);
+        const commit = (this.gcalCommitPath = async () => {
+          const v = t.getValue().trim();
+          if (v === s.yamlPath) return;
+          s.yamlPath = v; this.plugin.clearLoaded(); await saveConn();
+          if (validYamlPath(v)) void this.plugin.loadStore();
+        });
+        t.inputEl.addEventListener("change", () => void commit());
+      });
 
     new Setting(containerEl).setName("Sync interval (minutes)").setDesc("Re-fetches every range loaded this session. 0 = off.")
       .addText((t) => {
@@ -105,5 +114,11 @@ export class GcalSettingTab extends PluginSettingTab {
           this.display();
         }));
     }
+  }
+
+  hide(): void {
+    void this.gcalCommitPath?.(); // closing settings while the path field still has focus
+    this.gcalCommitPath = undefined;
+    super.hide();
   }
 }

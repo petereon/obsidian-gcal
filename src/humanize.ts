@@ -28,7 +28,7 @@ export const NOT_READY: HumanError = { title: "Still loading", detail: "Google C
 
 export const CANT_REACH: HumanError = {
   title: "Can't reach Google Calendar",
-  detail: "Check your internet connection, then press Sync. Nothing was changed.",
+  detail: "Check your internet connection, then press Sync.",
   action: "retry",
 };
 
@@ -85,11 +85,33 @@ export function humanError(e: unknown): HumanError {
 /** Error from the fetch phase of a sync: anything that is not a GcalError is a network failure (offline, DNS, TLS). */
 export const fetchError = (e: unknown): HumanError => (e instanceof GcalError ? humanError(e) : CANT_REACH);
 
-/** Some calendars failed while others synced. Title and action come from the first failure. */
+/** Some calendars failed while others synced (so something was written). Title and action come from the first failure;
+ *  a non-GcalError there is a network failure, like in the fetch phase. */
 export function partialError(failed: { calendarId: string; err?: unknown }[]): HumanError {
-  const first = humanError(failed[0]?.err);
+  const first = fetchError(failed[0]?.err);
   const title = failed.length === 1 ? first.title : `${failed.length} calendars didn't sync`;
   return { title, detail: `Not synced: ${failed.map((f) => f.calendarId).join(", ")}. ${first.detail ?? ""}`.trim(), action: first.action };
+}
+
+export type StatusEvent =
+  | { type: "ready"; problem?: HumanError } // plugin finished loading (main.ts onLayoutReady)
+  | { type: "setup"; problem: HumanError } // gcloud path / quota project missing or events-file path invalid
+  | { type: "configOk" } // settings complete again: leave setup
+  | { type: "start" } // a sync began
+  | { type: "ok"; at: number } // every calendar fetched and written
+  | { type: "fail"; error: HumanError }; // full failure, partial failure or unexpected error
+
+/** The single status transition function; lastOkAt survives everything but a newer success. */
+export function nextStatus(prev: SyncStatus, ev: StatusEvent): SyncStatus {
+  const lastOkAt = prev.lastOkAt;
+  switch (ev.type) {
+    case "ready": return ev.problem ? { phase: "setup", lastOkAt, error: ev.problem } : { phase: "idle", lastOkAt };
+    case "setup": return { phase: "setup", lastOkAt, error: ev.problem };
+    case "configOk": return prev.phase === "setup" ? { phase: "idle", lastOkAt } : prev;
+    case "start": return { phase: "syncing", lastOkAt };
+    case "ok": return { phase: "idle", lastOkAt: ev.at };
+    case "fail": return { phase: "error", lastOkAt, error: ev.error };
+  }
 }
 
 export const noticeText = (h: HumanError): string => (h.detail ? `${h.title}. ${h.detail}` : h.title);

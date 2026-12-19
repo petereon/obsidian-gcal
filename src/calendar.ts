@@ -27,7 +27,10 @@ function timeRange(rec: EventRecord): string {
 function openNote(app: App, path: string, line?: number) {
   const file = app.vault.getAbstractFileByPath(path);
   if (!(file instanceof TFile)) return void new Notice(`${path} no longer exists.`);
-  void app.workspace.getLeaf(false).openFile(file, line === undefined ? undefined : { eState: { line: Math.max(0, line) } });
+  app.workspace.getLeaf(false).openFile(file, line === undefined ? undefined : { eState: { line: Math.max(0, line) } }).catch((e) => {
+    console.error("gcal-events: could not open a note", e);
+    new Notice("Could not open that note.");
+  });
 }
 
 // Enter/Space on a role=button element runs its action, like a click.
@@ -74,6 +77,8 @@ export class CalendarView extends ItemView {
   private modeSel!: HTMLSelectElement;
   private gcalSyncBtn?: HTMLButtonElement;
   private gcalStatusEl?: HTMLElement;
+  private gcalLiveEl?: HTMLElement; // visually hidden live region: announces phase/error changes, not the minute-by-minute age
+  private gcalLiveKey = "";
   private gcalStatusKey = ""; // text|action|tooltip last drawn: the status is rebuilt only when it changes (keeps focus)
   private gcalEmptyKey = ""; // empty-state message last drawn ("" = none); a status change redraws only when it differs
 
@@ -125,7 +130,8 @@ export class CalendarView extends ItemView {
     this.prevBtn = step(-1, "chevron-left");
     this.nextBtn = step(1, "chevron-right");
     this.gcalTitleEl = bar.createDiv({ cls: "gcal-cal-title", attr: { "aria-live": "polite" } });
-    this.gcalStatusEl = bar.createDiv({ cls: "gcal-cal-status", attr: { "aria-live": "polite" } });
+    this.gcalStatusEl = bar.createDiv("gcal-cal-status");
+    this.gcalLiveEl = bar.createSpan({ cls: "gcal-sr-only", attr: { "aria-live": "polite" } });
     this.gcalSyncBtn = bar.createEl("button", { cls: "clickable-icon gcal-cal-sync", attr: { "aria-label": "Sync now" } });
     setIcon(this.gcalSyncBtn, "refresh-cw");
     this.gcalSyncBtn.onclick = () => this.plugin.gcalSyncVisible(visibleRange(this.mode, this.anchor));
@@ -172,6 +178,11 @@ export class CalendarView extends ItemView {
     btn.setAttribute("aria-busy", String(syncing));
     const text = statusText(s, Date.now()), action = statusAction(s), tip = s.phase === "setup" || s.phase === "error" ? s.error?.detail ?? "" : "";
     const key = `${text}|${action}|${tip}`;
+    const live = `${s.phase}|${s.error?.title ?? ""}`;
+    if (live !== this.gcalLiveKey && this.gcalLiveEl) {
+      this.gcalLiveKey = live;
+      this.gcalLiveEl.setText(text);
+    }
     if (key !== this.gcalStatusKey) {
       this.gcalStatusKey = key;
       el.empty();
@@ -513,7 +524,11 @@ export class CalendarView extends ItemView {
       if (!(f instanceof TFile)) continue;
       void this.app.vault.cachedRead(f).then((text) => {
         const lines = text.split("\n");
-        for (const { line, out } of rows) out.setText(refPreview(lines[line] ?? ""));
+        for (const { line, out } of rows) {
+          const text = refPreview(lines[line] ?? "");
+          out.setText(text);
+          if (text) out.setAttribute("title", text); // the row is one line; the full preview on hover
+        }
       }, () => {});
     }
   }

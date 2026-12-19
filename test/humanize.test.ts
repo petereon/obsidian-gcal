@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { GcalError, LOGIN_CMD } from "../src/gcal";
-import { BAD_PATH, CANT_REACH, fetchError, humanError, noticeText, partialError, SETUP_NEEDED, statusAction, statusText } from "../src/humanize";
+import { BAD_PATH, CANT_REACH, fetchError, humanError, nextStatus, noticeText, partialError, SETUP_NEEDED, statusAction, statusText } from "../src/humanize";
 import { parseStore, StoreError } from "../src/store";
 import { syncText } from "../src/sync";
 import { OPTS } from "./helpers";
@@ -99,14 +99,48 @@ test("partialError: one calendar keeps its own title; several are counted; ids l
   expect(JSON.stringify(two)).not.toContain("Cannot read");
 });
 
+test("partialError: a network failure first reads as offline, not as an internal error, and does not claim nothing changed", () => {
+  const h = partialError([{ calendarId: "a", err: new TypeError("Failed to fetch") }, { calendarId: "b", err: new GcalError("transient", "T.") }]);
+  expect(h.detail).toBe(`Not synced: a, b. ${CANT_REACH.detail}`);
+  const one = partialError([{ calendarId: "a", err: new Error("net::ERR_TIMED_OUT") }]);
+  expect(one.title).toBe(CANT_REACH.title);
+  for (const x of [h, one]) {
+    expect(x.action).toBe("retry");
+    expect(JSON.stringify(x)).not.toMatch(/Nothing was changed|unexpected|console|net::|Failed to fetch/);
+  }
+});
+
 test("noticeText joins title and detail", () => {
   expect(noticeText({ title: "A", detail: "B c." })).toBe("A. B c.");
   expect(noticeText({ title: "A" })).toBe("A");
 });
 
-test("setup errors point at settings", () => {
-  expect(SETUP_NEEDED.action).toBe("settings");
-  expect(BAD_PATH.action).toBe("settings");
+test("setup problems map to a setup status whose action opens settings", () => {
+  for (const problem of [SETUP_NEEDED, BAD_PATH]) {
+    const s = nextStatus({ phase: "idle", lastOkAt: 5 }, { type: "setup", problem });
+    expect(s).toEqual({ phase: "setup", lastOkAt: 5, error: problem });
+    expect(statusAction(s)).toBe("settings");
+  }
+});
+
+test("nextStatus transitions", () => {
+  const err = { title: "x", action: "retry" as const };
+  // loading → ready
+  expect(nextStatus({ phase: "loading" }, { type: "ready" })).toEqual({ phase: "idle", lastOkAt: undefined });
+  expect(nextStatus({ phase: "loading" }, { type: "ready", problem: SETUP_NEEDED })).toEqual({ phase: "setup", lastOkAt: undefined, error: SETUP_NEEDED });
+  // start keeps lastOkAt, drops the error
+  expect(nextStatus({ phase: "error", lastOkAt: 7, error: err }, { type: "start" })).toEqual({ phase: "syncing", lastOkAt: 7 });
+  // success: idle with the new time, error cleared
+  expect(nextStatus({ phase: "syncing", lastOkAt: 7 }, { type: "ok", at: 99 })).toEqual({ phase: "idle", lastOkAt: 99 });
+  // failure (full, partial or unexpected) keeps the last good time
+  expect(nextStatus({ phase: "syncing", lastOkAt: 7 }, { type: "fail", error: err })).toEqual({ phase: "error", lastOkAt: 7, error: err });
+  const partial = partialError([{ calendarId: "c", err: new GcalError("not_found", "m") }]);
+  expect(nextStatus({ phase: "syncing" }, { type: "fail", error: partial })).toEqual({ phase: "error", lastOkAt: undefined, error: partial });
+  expect(nextStatus({ phase: "syncing" }, { type: "fail", error: humanError(new TypeError("x")) }).phase).toBe("error");
+  // complete config: setup → idle; other phases unchanged
+  expect(nextStatus({ phase: "setup", lastOkAt: 3, error: SETUP_NEEDED }, { type: "configOk" })).toEqual({ phase: "idle", lastOkAt: 3 });
+  const e = { phase: "error" as const, lastOkAt: 3, error: err };
+  expect(nextStatus(e, { type: "configOk" })).toBe(e);
 });
 
 test("statusText", () => {
@@ -117,6 +151,10 @@ test("statusText", () => {
   expect(statusText({ phase: "idle" }, now)).toBe("Not synced yet");
   expect(statusText({ phase: "idle", lastOkAt: now - 30_000 }, now)).toBe("Synced just now");
   expect(statusText({ phase: "idle", lastOkAt: now - 5 * 60_000 }, now)).toBe("Synced 5 min ago");
+  expect(statusText({ phase: "idle", lastOkAt: now - 59_999 }, now)).toBe("Synced just now");
+  expect(statusText({ phase: "idle", lastOkAt: now - 60_000 }, now)).toBe("Synced 1 min ago");
+  expect(statusText({ phase: "idle", lastOkAt: now - 59 * 60_000 - 59_999 }, now)).toBe("Synced 59 min ago");
+  expect(statusText({ phase: "idle", lastOkAt: now - 60 * 60_000 }, now)).toBe("Synced today 14:30");
   expect(statusText({ phase: "idle", lastOkAt: at(19, 14, 5) }, now)).toBe("Synced today 14:05");
   expect(statusText({ phase: "idle", lastOkAt: at(14, 9, 0) }, now, "en-US")).toBe("Synced Mon 09:00");
   expect(statusText({ phase: "setup", error: SETUP_NEEDED }, now)).toBe("Set up Google Calendar");

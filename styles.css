@@ -62,9 +62,24 @@
 .gcal-cal .gcal-cal-status.is-error { color: var(--text-error); }
 .gcal-cal .gcal-cal-status.is-setup { color: var(--text-accent); }
 .gcal-cal .gcal-cal-sync { flex: none; }
-.gcal-cal .gcal-cal-sync:disabled { cursor: default; opacity: 1; }
+.gcal-cal .gcal-cal-sync:disabled { cursor: default; color: var(--text-faint); background: none; }
 .gcal-cal .gcal-cal-sync.is-syncing svg { animation: gcal-spin 1s linear infinite; }
 @keyframes gcal-spin { to { transform: rotate(360deg); } }
+/* the rule above is more specific than the general reduced-motion rule at the end, so it needs its own */
+@media (prefers-reduced-motion: reduce) {
+  .gcal-cal .gcal-cal-sync.is-syncing svg { animation: none; }
+}
+.gcal-cal .gcal-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
 .gcal-cal .gcal-cal-toolbar button:focus-visible,
 .gcal-cal .gcal-cal-empty-box button:focus-visible { box-shadow: 0 0 0 2px var(--background-modifier-border-focus); }
 
@@ -310,8 +325,16 @@
 .gcal-cal .gcal-detail-notes { margin: 0; padding-left: var(--size-4-4); }
 .gcal-cal .gcal-detail-notes li { overflow-wrap: anywhere; }
 .gcal-cal .gcal-note-line { color: var(--text-muted); }
-.gcal-cal .gcal-note-preview { font-size: var(--font-ui-smaller); color: var(--text-muted); }
-.gcal-cal .gcal-note-preview:empty { display: none; }
+/* one line of fixed height, reserved before the async text arrives, so filling it never shifts a scrolled detail panel */
+.gcal-cal .gcal-note-preview {
+  height: 1.5em;
+  line-height: 1.5em;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .gcal-cal .gcal-task {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

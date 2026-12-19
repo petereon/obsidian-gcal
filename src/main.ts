@@ -1,6 +1,6 @@
 import { debounce, type Editor, MarkdownView, normalizePath, Notice, Plugin, requestUrl, TFile } from "obsidian";
 import { authHeaders, type FetchJson, GcalError, getToken, listCalendars } from "./gcal";
-import { BAD_PATH, fetchError, type HumanError, humanError, NOT_READY, noticeText, partialError, SETUP_NEEDED, type SyncStatus } from "./humanize";
+import { BAD_PATH, fetchError, type HumanError, humanError, NOT_READY, noticeText, partialError, SETUP_NEEDED, type StatusEvent, nextStatus, type SyncStatus } from "./humanize";
 import { CALENDAR_VIEW, CalendarView } from "./calendar";
 import { EventSuggestModal, LocalEventModal } from "./modals";
 import { frontmatterRefs, parseInlineRefLines, parseInlineRefs, parseTaskRefs, RefIndex, type TaskRef, toggleTaskLine } from "./refs";
@@ -37,7 +37,7 @@ export default class GcalEventsPlugin extends Plugin {
   private intervalId?: number;
   private startupTimer?: number;
   // gcal-prefixed: a plain name could overwrite a member of Obsidian's Plugin/Component (see CalendarView's DOM fields)
-  gcalSyncStatus: SyncStatus = { phase: "loading" }; // shown in every calendar view's toolbar; set only via gcalSetStatus
+  gcalSyncStatus: SyncStatus = { phase: "loading" }; // shown in every calendar view's toolbar; set only via gcalStatus
 
   async onload() {
     const { data, changed } = migrateSettings(await this.loadData());
@@ -108,7 +108,7 @@ export default class GcalEventsPlugin extends Plugin {
       if (this.loadState.stopped) return;
       this.loadState.ready = true;
       const problem = this.gcalConfigProblem();
-      this.gcalSetStatus(problem ? { phase: "setup", error: problem } : { phase: "idle" });
+      this.gcalStatus({ type: "ready", problem });
       const s = this.settings;
       // Sync on startup off (or not configured): a held view request is dropped too; the next navigation or poll fetches.
       if (!(s.syncOnStartup && s.gcloudPath && s.quotaProject)) return void (this.loadState.pending = undefined);
@@ -154,8 +154,9 @@ export default class GcalEventsPlugin extends Plugin {
     if (!this.syncing) void this.sync({ silent: false, range: withMargin(visible) });
   }
 
-  gcalSetStatus(s: SyncStatus) {
-    this.gcalSyncStatus = s;
+  // Every status change goes through nextStatus (humanize.ts, unit-tested).
+  gcalStatus(ev: StatusEvent) {
+    this.gcalSyncStatus = nextStatus(this.gcalSyncStatus, ev);
     this.calendars().forEach((v) => v.gcalShowStatus());
   }
 
@@ -166,13 +167,16 @@ export default class GcalEventsPlugin extends Plugin {
     return undefined;
   }
 
-  // Settings tab: gcloud path, quota project, events file or calendars changed. Debounced so typing does not sync per
-  // keystroke. Complete config: every open calendar fetches its visible range (only what is not loaded), no restart needed.
+  // Settings tab: gcloud path, quota project or calendars changed (debounced, so typing does not sync per keystroke), or the
+  // events-file path was committed (blur, Enter or closing settings; never per keystroke, so no intermediate path gets a
+  // file). Complete config: everything fetched under the old settings is forgotten and every open calendar re-fetches its
+  // visible range silently through the guarded sync, so a stale error is replaced and no restart is needed.
   gcalSettingsChanged = debounce(() => {
     if (!this.loadState.ready || this.loadState.stopped) return;
     const problem = this.gcalConfigProblem();
-    if (problem) return this.gcalSetStatus({ phase: "setup", lastOkAt: this.gcalSyncStatus.lastOkAt, error: problem });
-    if (this.gcalSyncStatus.phase === "setup") this.gcalSetStatus({ phase: "idle", lastOkAt: this.gcalSyncStatus.lastOkAt });
+    if (problem) return this.gcalStatus({ type: "setup", problem });
+    this.gcalStatus({ type: "configOk" });
+    this.clearLoaded(); // a sync still running under the old settings then does not mark its range loaded
     // ponytail: with several calendar views open, ensureLoaded keeps only the newest request; the others load on navigation
     this.calendars().forEach((v) => v.gcalReload());
   }, 1000, true);
@@ -315,7 +319,7 @@ export default class GcalEventsPlugin extends Plugin {
       return false;
     }
     if (!moved) return true;
-    new Notice("That task has changed in the note; reopened the list.");
+    new Notice("That task has changed in the note; the list is refreshed.");
     await this.gcalIndexFile(file).catch(() => {});
     this.renderCalendars();
     return false;
@@ -356,8 +360,9 @@ export default class GcalEventsPlugin extends Plugin {
     return listCalendars(fetchJson, authHeaders(await getToken(s.gcloudPath), s.quotaProject));
   }
 
-  // silent (startup, view, interval): no Notice at all except a change report when something changed; failures only set
-  // gcalSyncStatus (shown in the calendar toolbar). Not silent (command, Sync button): one Notice per failure, plus the report.
+  // silent (startup, view, settings, interval): no Notice at all except a change report when something changed; failures
+  // only set gcalSyncStatus (shown in the calendar toolbar). Not silent (command, Sync button): exactly one Notice — the
+  // report, the failure, or for a partial failure both in one.
   // range: local dates to fetch and reconcile (default today-14d..today+15d). "ok" = written with every calendar fetched;
   // only then is the range added to `loaded`. "partial" = written but a calendar failed. Never rejects.
   async sync({ silent = false, range }: { silent?: boolean; range?: Range } = {}): Promise<SyncResult> {
@@ -365,19 +370,18 @@ export default class GcalEventsPlugin extends Plugin {
     if (this.syncing) return silent ? "busy" : void new Notice("Calendar sync already running.");
     const problem = this.gcalConfigProblem();
     if (problem) {
-      this.gcalSetStatus({ phase: "setup", lastOkAt: this.gcalSyncStatus.lastOkAt, error: problem });
+      this.gcalStatus({ type: "setup", problem });
       return silent ? undefined : void new Notice(noticeText(problem));
     }
     const s = this.settings;
     const path = this.yamlPath()!; // checked by gcalConfigProblem
-    this.syncing = true;
-    const lastOkAt = this.gcalSyncStatus.lastOkAt;
-    this.gcalSetStatus({ phase: "syncing", lastOkAt });
     const fail = (h: HumanError) => {
-      this.gcalSetStatus({ phase: "error", lastOkAt, error: h });
+      this.gcalStatus({ type: "fail", error: h });
       if (!silent) new Notice(noticeText(h));
     };
     try {
+      this.syncing = true; // inside the try: finally resets it even if a status redraw throws
+      this.gcalStatus({ type: "start" });
       const gen = this.loadedGen;
       const now = new Date();
       const today = ymd(now);
@@ -387,10 +391,7 @@ export default class GcalEventsPlugin extends Plugin {
       let fetched;
       try {
         const headers = authHeaders(await getToken(s.gcloudPath), s.quotaProject); // token lives only here
-        fetched = await fetchAll(fetchJson, headers, s.calendarIds, win, (m, err, calendarId) => {
-          failed.push({ calendarId, err });
-          if (!silent) new Notice(m);
-        });
+        fetched = await fetchAll(fetchJson, headers, s.calendarIds, win, (_m, err, calendarId) => failed.push({ calendarId, err }));
       } catch (e) {
         return void fail(fetchError(e));
       }
@@ -412,9 +413,11 @@ export default class GcalEventsPlugin extends Plugin {
       if (complete && gen === this.loadedGen) this.loaded = mergeRanges([...this.loaded, r]);
       await this.loadStore();
       if (complete) this.onLoadedChange?.();
-      if (report && !(silent && !hasChanges(report))) new Notice(formatReport(report, (id) => this.title(id) ?? id));
-      // partial: the per-calendar Notices (manual runs) were shown by notify above
-      this.gcalSetStatus(complete ? { phase: "idle", lastOkAt: Date.now() } : { phase: "error", lastOkAt, error: partialError(failed) });
+      const text = report && !(silent && !hasChanges(report)) ? formatReport(report, (id) => this.title(id) ?? id) : "";
+      const partial = complete ? undefined : partialError(failed);
+      if (partial && !silent) new Notice(text ? `${noticeText(partial)}\n${text}` : noticeText(partial));
+      else if (text) new Notice(text);
+      this.gcalStatus(partial ? { type: "fail", error: partial } : { type: "ok", at: Date.now() });
       return complete ? "ok" : "partial";
     } catch (e) {
       console.error(e); // unexpected (e.g. reading the store back); the token is not in scope here
