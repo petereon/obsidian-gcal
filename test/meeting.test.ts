@@ -64,3 +64,8 @@ test("earlierOccurrences: same series, before this one, newest first, split seri
   expect(earlierOccurrences(events, now).map((e) => e.id)).toEqual(["w3", "w2", "w1"]);
   expect(earlierOccurrences(events, events[6])).toEqual([]);
 });
+
+test("meetingNote: a long title is cut between characters, not inside an emoji", () => {
+  const n = meetingNote(ev("evt-bbbbbbbb", { summary: `${"x".repeat(79)}\u{1F389}\u{1F389}`, start: { date: "2026-12-24" } }));
+  expect(n.names[0]).toBe(`${"x".repeat(79)}\u{1F389} 2026-12-24`);
+});

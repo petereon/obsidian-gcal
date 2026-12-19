@@ -1,7 +1,7 @@
 // Pure helpers for the calendar view (no obsidian import, unit-tested).
 import type { Occurrence } from "./layout";
-import { viewLocale } from "./locale";
-import { monthGrid, parseYmd, type Range, weekRange, ymd } from "./range";
+import { viewHourCycle, viewLocale } from "./locale";
+import { addDays, monthGrid, parseYmd, type Range, weekRange, ymd } from "./range";
 
 export type Mode = "week" | "month";
 
@@ -22,6 +22,17 @@ export function keepAttr(tag: string, name: string, value: string): boolean {
 }
 
 export const visibleRange = (mode: Mode, anchor: string): Range => (mode === "week" ? weekRange(anchor) : monthGrid(anchor));
+
+/**
+ * The range to ask the loader for: `visible`, reaching back 35 days before `day`, the selected recurring meeting's (a
+ * monthly one's previous occurrence lies outside the view's ± 14 days). The loader keeps only the newest request, so
+ * every request carries it. Dropped once the view is well past the meeting, so a far jump does not fetch the months between.
+ */
+export function lookBackRange(visible: Range, day: string | undefined): Range {
+  if (!day || visible.from > addDays(day, 42)) return visible;
+  const back = addDays(day, -35);
+  return back < visible.from ? { from: back, to: visible.to } : visible;
+}
 
 /** One week, or to the 1st of the previous/next month. */
 export function shiftAnchor(mode: Mode, anchor: string, dir: 1 | -1): string {
@@ -66,4 +77,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 export const hm = (min: number): string => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
 /** A time of day for display, in the user's locale (`hm` is the fixed 24-hour form). */
 export const clock = (min: number, locale: string | undefined = viewLocale): string =>
-  new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(new Date(2000, 0, 1, 0, min));
+  new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: viewHourCycle }).format(new Date(2000, 0, 1, 0, min));
+/** Week grid hour label: "09:00" on a 24-hour clock, "9 AM" on a 12-hour one. */
+export const hourLabel = (h: number, locale: string | undefined = viewLocale): string =>
+  clock(h * 60, locale).replace(/:00(?=\s)/, "").replace(/^0(?=\d\s)/, "");

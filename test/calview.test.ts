@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { clock, hm, isPast, keepAttr, nowLine, safeHref, scrollMinute, shiftAnchor, STRIP_TAGS, taskState, toolbarTitle, visibleRange } from "../src/calview";
+import { clock, hm, hourLabel, isPast, keepAttr, lookBackRange, nowLine, safeHref, scrollMinute, shiftAnchor, STRIP_TAGS, taskState, toolbarTitle, visibleRange } from "../src/calview";
 import type { Occurrence } from "../src/layout";
 import type { EventRecord } from "../src/schema";
 
@@ -84,4 +84,22 @@ test("hm", () => {
 test("clock: a time of day the locale's way", () => {
   expect(clock(545, "en-GB")).toBe("09:05");
   expect(clock(13 * 60, "en-US")).toMatch(/^01:00\sPM$/);
+});
+
+test("hourLabel: no leading zero on a 12-hour locale, 24-hour ones keep theirs", () => {
+  expect(norm(hourLabel(9, "en-US"))).toBe("9 AM");
+  expect(norm(hourLabel(12, "en-US"))).toBe("12 PM");
+  expect(norm(hourLabel(9, "en-GB"))).toBe("09:00");
+});
+
+test("lookBackRange: reaches 35 days before a recurring meeting, unless the view has moved well past it", () => {
+  const week = { from: "2026-12-21", to: "2026-12-28" };
+  expect(lookBackRange(week, "2026-12-22")).toEqual({ from: "2026-11-17", to: "2026-12-28" });
+  const next = { from: "2027-01-04", to: "2027-01-11" };
+  expect(lookBackRange(next, "2026-12-22")).toEqual({ from: "2026-11-17", to: "2027-01-11" });
+  const far = { from: "2027-06-07", to: "2027-06-14" };
+  expect(lookBackRange(far, "2026-12-22")).toEqual(far);
+  const before = { from: "2026-10-05", to: "2026-10-12" };
+  expect(lookBackRange(before, "2026-12-22")).toEqual(before);
+  expect(lookBackRange(week, undefined)).toEqual(week);
 });

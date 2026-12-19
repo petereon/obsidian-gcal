@@ -1,5 +1,5 @@
 import { type App, ItemView, Notice, sanitizeHTMLToDom, setIcon, TFile, type WorkspaceLeaf } from "obsidian";
-import { clock, isPast, keepAttr, type Mode, nowLine, scrollMinute, shiftAnchor, STRIP_TAGS, taskState, type TaskState, toolbarTitle, visibleRange } from "./calview";
+import { clock, hourLabel, isPast, keepAttr, lookBackRange, type Mode, nowLine, scrollMinute, shiftAnchor, STRIP_TAGS, taskState, type TaskState, toolbarTitle, visibleRange } from "./calview";
 import { liveText, SETUP_NEEDED, statusAction, statusText } from "./humanize";
 import { viewLocale } from "./locale";
 import { declined, descriptionKind, joinLinks, person, textToLines, whenText } from "./format";
@@ -149,7 +149,7 @@ export class CalendarView extends ItemView {
   private navigate() {
     this.scrollPending = true;
     this.navigated = true;
-    this.plugin.ensureLoaded(visibleRange(this.mode, this.anchor));
+    this.gcalRequest();
     this.render();
   }
 
@@ -161,7 +161,7 @@ export class CalendarView extends ItemView {
 
   /** Plugin settings changed to a complete config: fetch what this view shows (only the parts not loaded yet). */
   gcalReload() {
-    this.plugin.ensureLoaded(visibleRange(this.mode, this.anchor));
+    this.gcalRequest();
   }
 
   private gcalRun(action: "settings" | "retry" | undefined) {
@@ -369,7 +369,7 @@ export class CalendarView extends ItemView {
     sc.addEventListener("scroll", () => { if (Math.abs(sc.scrollTop - this.autoTop) > 2) this.scrollPending = false; }); // user scrolled: keep their place
     const grid = (this.gcalGridEl = sc.createDiv("gcal-week-grid"));
     const hours = grid.createDiv({ cls: "gcal-gutter gcal-week-hours", attr: { "aria-hidden": "true" } });
-    for (let h = 1; h < 24; h++) hours.createDiv({ cls: "gcal-hour", text: clock(h * 60).replace(/:00(?=\s)/, "") }).style.top = pct(h / 24);
+    for (let h = 1; h < 24; h++) hours.createDiv({ cls: "gcal-hour", text: hourLabel(h) }).style.top = pct(h / 24);
     for (const d of days) {
       const col = grid.createDiv("gcal-week-col");
       if (d === this.today) col.addClass("is-today");
@@ -435,7 +435,7 @@ export class CalendarView extends ItemView {
 
   private select(id: string | undefined) {
     this.selected = id;
-    this.gcalLookBack();
+    if (this.gcalRecurringDay()) this.gcalRequest();
     this.gcalBodyEl?.querySelectorAll<HTMLElement>(".gcal-ev").forEach((e) => e.toggleClass("is-selected", !!id && e.dataset.gcalId === id));
     if (this.gcalDetailEl) {
       this.renderDetail();
@@ -443,16 +443,18 @@ export class CalendarView extends ItemView {
     }
   }
 
-  // A monthly meeting's previous occurrence lies outside the view's ± 14 days: ask for 35 more days before it (only
-  // what is missing is fetched). The range reaches to the visible end so it cannot displace the view's own request.
-  private gcalLookBack() {
+  // Start day of the selected record, when it is a recurring meeting.
+  private gcalRecurringDay(): string | undefined {
     const rec = this.selectedRecord();
     if (!rec?.remote?.recurring_event_id) return;
     const s = rec.start as GTime | undefined;
     const start = new Date(s?.dateTime ?? `${s?.date}T00:00`);
-    if (Number.isNaN(start.getTime())) return;
-    const visible = visibleRange(this.mode, this.anchor), back = addDays(ymd(start), -35);
-    this.plugin.ensureLoaded({ from: back < visible.from ? back : visible.from, to: visible.to });
+    return Number.isNaN(start.getTime()) ? undefined : ymd(start);
+  }
+
+  // Asks for what the view shows, plus the selected meeting's look-back (see lookBackRange).
+  private gcalRequest() {
+    this.plugin.ensureLoaded(lookBackRange(visibleRange(this.mode, this.anchor), this.gcalRecurringDay()));
   }
 
   private renderDetail() {

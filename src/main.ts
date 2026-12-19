@@ -362,13 +362,20 @@ export default class GcalEventsPlugin extends Plugin {
           const p = normalizePath(`${folder}/${name}.md`);
           const taken = this.app.vault.getAbstractFileByPath(p);
           if (taken && !this.gcalIsNoteOf(p, rec.id)) continue; // same title, another event
-          if (!taken) await this.app.vault.create(p, content);
+          if (!taken) {
+            try {
+              await this.app.vault.create(p, content);
+            } catch (e) {
+              console.warn("gcal-events: could not create", p, e); // e.g. the same name in other letter case
+              continue;
+            }
+          }
           path = p;
           break;
         }
       }
       const file = path ? this.app.vault.getAbstractFileByPath(path) : null;
-      if (!(file instanceof TFile)) return void new Notice("Couldn't create the meeting note: notes with those names already exist.");
+      if (!(file instanceof TFile)) return void new Notice("Couldn't create the meeting note: those file names are taken or can't be written.");
       await this.app.workspace.getLeaf(false).openFile(file);
     } catch (e) {
       console.error("gcal-events: meeting note failed", e);

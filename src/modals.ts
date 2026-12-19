@@ -1,5 +1,5 @@
 import { type App, Modal, Setting, SuggestModal } from "obsidian";
-import { viewLocale } from "./locale";
+import { viewHourCycle, viewLocale } from "./locale";
 import { buildLocalEvent, displayTitle, type EventRecord, type GTime, type LocalEventInput } from "./schema";
 import { rankEvents } from "./search";
 
@@ -7,7 +7,7 @@ function when(start: unknown): string {
   const t = start as GTime | undefined;
   if (t?.dateTime) {
     const d = new Date(t.dateTime);
-    return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(viewLocale, { dateStyle: "short", timeStyle: "short" });
+    return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(viewLocale, { dateStyle: "short", timeStyle: "short", hourCycle: viewHourCycle });
   }
   if (t?.date) return `${t.date} (all day)`;
   return "";

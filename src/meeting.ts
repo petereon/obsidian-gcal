@@ -25,12 +25,11 @@ export function currentMeetings(events: EventRecord[], now: Date): EventRecord[]
 export function meetingNote(rec: EventRecord): { names: string[]; content: string } {
   const at = startMs(rec);
   const date = Number.isNaN(at) ? "" : ymd(new Date(at));
-  const title = String(displayTitle(rec))
+  const clean = String(displayTitle(rec))
     .replace(/[\\/:*?"<>|#^[\]\p{Cc}]+/gu, " ")
     .replace(/\s+/g, " ")
-    .replace(/^[\s.]+/, "")
-    .slice(0, 80)
-    .trim();
+    .replace(/^[\s.]+/, "");
+  const title = Array.from(clean).slice(0, 80).join("").trim(); // by character: never half an emoji
   const name = [title, date].filter(Boolean).join(" ") || rec.id;
   const time = date ? hm(new Date(at).getHours() * 60 + new Date(at).getMinutes()).replace(":", "") : "";
   const attendees = (Array.isArray(rec.attendees) ? rec.attendees : [])
