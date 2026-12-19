@@ -2,6 +2,7 @@ import { debounce, type Editor, MarkdownView, normalizePath, Notice, Plugin, req
 import { authHeaders, type FetchJson, GcalError, getToken, listCalendars } from "./gcal";
 import { BAD_PATH, fetchError, type HumanError, humanError, NOT_READY, noticeText, partialError, SETUP_NEEDED, type StatusEvent, nextStatus, type SyncStatus } from "./humanize";
 import { CALENDAR_VIEW, CalendarView } from "./calendar";
+import { currentMeetings, meetingNote } from "./meeting";
 import { EventSuggestModal, LocalEventModal } from "./modals";
 import { frontmatterRefs, parseInlineRefLines, parseInlineRefs, parseTaskRefs, RefIndex, type TaskRef, toggleTaskLine } from "./refs";
 import type { Report } from "./reconcile";
@@ -60,6 +61,17 @@ export default class GcalEventsPlugin extends Plugin {
       name: "Insert event reference",
       editorCallback: (editor: Editor) =>
         new EventSuggestModal(this.app, () => this.events(), (r) => editor.replaceSelection(`[event:: ${r.id}]`)).open(),
+    });
+    this.addCommand({
+      id: "link-current-meeting",
+      name: "Link current meeting",
+      editorCallback: (editor: Editor) => {
+        const now = currentMeetings(this.events(), new Date());
+        const insert = (r: EventRecord) => editor.replaceSelection(`[event:: ${r.id}]`);
+        if (!now.length) return void new Notice("No meeting is running or about to start.");
+        if (now.length === 1) return insert(now[0]);
+        new EventSuggestModal(this.app, () => now, insert).open();
+      },
     });
     this.addCommand({
       id: "add-to-properties",
@@ -323,6 +335,43 @@ export default class GcalEventsPlugin extends Plugin {
     await this.gcalIndexFile(file).catch(() => {});
     this.renderCalendars();
     return false;
+  }
+
+  private gcalIsNoteOf(path: string, id: string): boolean {
+    const f = this.app.vault.getAbstractFileByPath(path);
+    if (!(f instanceof TFile)) return false;
+    const event = this.app.metadataCache.getFileCache(f)?.frontmatter?.event;
+    return frontmatterRefs({ event }).some((x) => (this.canonical.get(x) ?? x) === id);
+  }
+
+  // A note whose `event` property (singular, as the meeting-note template writes it) is this event; survives renames.
+  gcalMeetingNotePath(id: string): string | undefined {
+    return this.refs.notesFor(id).find((p) => this.gcalIsNoteOf(p, id));
+  }
+
+  // Opens the event's meeting note, creating it where Obsidian puts new notes if there is none.
+  async gcalOpenMeetingNote(rec: EventRecord) {
+    try {
+      let path = this.gcalMeetingNotePath(rec.id);
+      if (!path) {
+        const { names, content } = meetingNote(rec);
+        const folder = this.app.fileManager.getNewFileParent(this.app.workspace.getActiveFile()?.path ?? "").path;
+        for (const name of names) {
+          const p = normalizePath(`${folder}/${name}.md`);
+          const taken = this.app.vault.getAbstractFileByPath(p);
+          if (taken && !this.gcalIsNoteOf(p, rec.id)) continue; // same title, another event
+          if (!taken) await this.app.vault.create(p, content);
+          path = p;
+          break;
+        }
+      }
+      const file = path ? this.app.vault.getAbstractFileByPath(path) : null;
+      if (!(file instanceof TFile)) return void new Notice("Couldn't create the meeting note: notes with those names already exist.");
+      await this.app.workspace.getLeaf(false).openFile(file);
+    } catch (e) {
+      console.error("gcal-events: meeting note failed", e);
+      new Notice("Couldn't create or open the meeting note.");
+    }
   }
 
   // Note ids, tasks and inline-reference lines of one note, all from the same text.

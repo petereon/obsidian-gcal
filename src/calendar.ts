@@ -466,12 +466,15 @@ export class CalendarView extends ItemView {
     row("Organizer", person(r.organizer));
     row("Response", said ? "Declined" : ""); // on a shared calendar `self` is its owner, so not "Your"
 
-    const joins = joinLinks(r);
-    if (joins.length) {
-      const bar = el.createDiv("gcal-detail-actions");
-      for (const { url, label } of joins)
-        bar.createEl("button", { cls: "mod-cta", text: label, attr: { title: url } }).onclick = () => window.open(url, "_blank", "noopener,noreferrer");
-    }
+    const bar = el.createDiv("gcal-detail-actions");
+    for (const { url, label } of joinLinks(r))
+      bar.createEl("button", { cls: "mod-cta", text: label, attr: { title: url } }).onclick = () => window.open(url, "_blank", "noopener,noreferrer");
+    const note = bar.createEl("button", { text: this.plugin.gcalMeetingNotePath(r.id) ? "Open meeting note" : "Create meeting note", attr: { "data-gcal-key": "meeting-note" } });
+    note.onclick = async () => {
+      note.disabled = true; // a second click would create a second note
+      await this.plugin.gcalOpenMeetingNote(r);
+      note.disabled = false;
+    };
 
     const desc = r.description;
     if (typeof desc === "string" && desc.trim()) {
