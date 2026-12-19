@@ -298,6 +298,14 @@
 
 /* Event states; order matters: missing/local adjust the border, selection draws on top */
 .gcal-cal .gcal-ev.is-past { opacity: 0.55; }
+/* declined: hollow and struck through, like Google Calendar */
+.gcal-cal .gcal-block.is-declined,
+.gcal-cal .gcal-bar.is-declined,
+.gcal-cal .gcal-chip-allday.is-declined { background: var(--background-primary); border-color: var(--gcal-c); }
+.gcal-cal .gcal-ev.is-declined { color: var(--text-muted); }
+.gcal-cal .gcal-ev.is-declined .gcal-ev-name,
+.gcal-cal .gcal-detail-head h3.is-declined { text-decoration: line-through; }
+.gcal-cal .gcal-ev.is-declined .gcal-dot { box-sizing: border-box; background: none; border: 1px solid var(--gcal-c); }
 .gcal-cal .gcal-ev.is-local { border-style: dashed; border-color: var(--gcal-c); }
 .gcal-cal .gcal-ev.is-missing { opacity: 0.55; border-style: dashed; border-color: var(--text-faint); }
 .gcal-cal .gcal-block.is-missing,

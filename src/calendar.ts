@@ -1,7 +1,7 @@
 import { type App, ItemView, Notice, sanitizeHTMLToDom, setIcon, TFile, type WorkspaceLeaf } from "obsidian";
 import { hm, isPast, keepAttr, type Mode, nowLine, scrollMinute, shiftAnchor, STRIP_TAGS, taskState, type TaskState, toolbarTitle, visibleRange } from "./calview";
 import { liveText, SETUP_NEEDED, statusAction, statusText } from "./humanize";
-import { descriptionKind, person, textToLines, whenText } from "./format";
+import { declined, descriptionKind, joinLinks, person, textToLines, whenText } from "./format";
 import { calendarColor, monthCells, occurrences, packDay, weekAllDay } from "./layout";
 import type GcalEventsPlugin from "./main";
 import { addDays, missingParts, monthGrid, parseYmd, weekRange, ymd } from "./range";
@@ -312,6 +312,7 @@ export class CalendarView extends ItemView {
     el.style.setProperty("--gcal-c", `var(${calendarColor(rec)})`);
     if (past) el.addClass("is-past");
     if (rec.remote?.state === "missing") el.addClass("is-missing");
+    if (declined(rec)) el.addClass("is-declined");
     if (!rec.remote) el.addClass("is-local");
     if (this.isSelected(rec)) el.addClass("is-selected");
     el.onclick = () => this.select(rec.id);
@@ -326,6 +327,7 @@ export class CalendarView extends ItemView {
   private titleLine(el: HTMLElement, rec: EventRecord) {
     const line = el.createDiv("gcal-ev-title");
     line.createSpan({ cls: "gcal-ev-name", text: title(rec) });
+    if (declined(rec)) line.createSpan({ cls: "gcal-sr-only", text: " (declined)" });
     this.taskIcon(line, rec);
   }
 
@@ -447,7 +449,8 @@ export class CalendarView extends ItemView {
     if (!r) return;
 
     const head = el.createDiv("gcal-detail-head");
-    head.createEl("h3", { text: title(r) });
+    const said = declined(r);
+    head.createEl("h3", { text: title(r), cls: said ? "is-declined" : "" });
     const close = head.createEl("button", { cls: "clickable-icon gcal-detail-close", attr: { "aria-label": "Close details" } });
     setIcon(close, "x");
     close.onclick = () => this.select(undefined);
@@ -461,6 +464,14 @@ export class CalendarView extends ItemView {
     row("When", whenText(r));
     row("Creator", person(r.creator));
     row("Organizer", person(r.organizer));
+    row("Response", said ? "Declined" : ""); // on a shared calendar `self` is its owner, so not "Your"
+
+    const joins = joinLinks(r);
+    if (joins.length) {
+      const bar = el.createDiv("gcal-detail-actions");
+      for (const { url, label } of joins)
+        bar.createEl("button", { cls: "mod-cta", text: label, attr: { title: url } }).onclick = () => window.open(url, "_blank", "noopener,noreferrer");
+    }
 
     const desc = r.description;
     if (typeof desc === "string" && desc.trim()) {
