@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { descriptionKind, person, textToLines, whenText, declined, joinLinks } from "../src/format";
+import { descriptionKind, person, textToLines, whenText, declined, joinLinks, eventLabel } from "../src/format";
 import type { EventRecord } from "../src/schema";
 
 const iso = (y: number, m: number, d: number, h = 0, mi = 0) => new Date(y, m - 1, d, h, mi).toISOString();
@@ -89,4 +89,12 @@ test("joinLinks: Meet is labelled and listed after Zoom; lookalikes and non-http
     conferenceData: { entryPoints: [{ entryPointType: "video", uri: "javascript:alert(1)" }] },
   }))).toEqual([]);
   expect(joinLinks(ev({ conferenceData: "junk", location: 5 }))).toEqual([]);
+});
+
+test("eventLabel names the day and the states that are otherwise only styling", () => {
+  const rec = { start: { dateTime: "2026-12-16T10:00:00" }, end: { dateTime: "2026-12-16T11:00:00" },
+    remote: { state: "missing" }, attendees: [{ self: true, responseStatus: "declined" }] } as unknown as EventRecord;
+  const label = eventLabel(rec, "Retro", "open", "en-US");
+  for (const part of ["Retro", "Wed, Dec 16", "declined", "removed from Google Calendar", "open tasks"]) expect(label).toContain(part);
+  expect(eventLabel({ start: { date: "2026-12-16" } } as unknown as EventRecord, "Off", "none", "en-US")).toBe("Off, Wed, Dec 16, local event");
 });

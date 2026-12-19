@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { GcalError, LOGIN_CMD } from "../src/gcal";
-import { BAD_PATH, CANT_REACH, fetchError, humanError, liveText, nextStatus, noticeText, partialError, SETUP_NEEDED, statusAction, statusText } from "../src/humanize";
+import { BAD_PATH, CANT_REACH, fetchError, humanError, liveText, nextStatus, noticeText, partialError, SETUP_NEEDED, splitCommand, statusAction, statusText } from "../src/humanize";
 import { parseStore, StoreError } from "../src/store";
 import { syncText } from "../src/sync";
 import { OPTS } from "./helpers";
@@ -12,8 +12,8 @@ const storeErr = (text: string) => {
 const GENERIC = "Something unexpected went wrong";
 
 test("GcalError kinds map to a short title, our own message as detail, and an action", () => {
-  const cases: [GcalError["kind"], string, "settings" | "retry"][] = [
-    ["login", "Google sign-in needed", "retry"],
+  const cases: [GcalError["kind"], string, "settings" | "retry" | "login"][] = [
+    ["login", "Google sign-in needed", "login"],
     ["no_gcloud", "gcloud not found", "settings"],
     ["api_disabled", "Google Calendar API is not enabled", "settings"],
     ["forbidden", "No permission to use the quota project", "settings"],
@@ -189,4 +189,17 @@ test("liveText: announces only failures, setup and recovery (plus a manual sync'
   expect(liveText("ok", { phase: "idle", lastOkAt: now }, now, true)).toEqual({ key: "ok", text: "Synced just now" });
   expect(liveText("error|Google sign-in needed", err, now, true)?.text).toBe("Sync failed: Google sign-in needed");
   expect(liveText("ok", { phase: "syncing" }, now, true)).toBeUndefined();
+});
+
+test("splitCommand takes the login command out of an error detail", () => {
+  expect(splitCommand(`Google rejected the login. Run: ${LOGIN_CMD}`)).toEqual({ text: "Google rejected the login. Run:", command: LOGIN_CMD });
+  expect(splitCommand("Check your connection.")).toEqual({ text: "Check your connection." });
+});
+
+test("sign-in: login errors are clickable and waiting can be reopened", () => {
+  const failed = nextStatus({ phase: "syncing" }, { type: "fail", error: humanError(new GcalError("login", "x")) });
+  expect(statusAction(failed)).toBe("login");
+  const waiting = nextStatus(failed, { type: "signin" });
+  expect(statusText(waiting, 0)).toBe("Waiting for Google sign-in…");
+  expect(statusAction(waiting)).toBe("login");
 });

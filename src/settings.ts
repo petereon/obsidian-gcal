@@ -10,6 +10,7 @@ export interface Settings {
   calendarIds: string[];
   yamlPath: string;
   syncOnStartup: boolean;
+  autoSignIn: boolean;
   syncIntervalMinutes: number;
   settingsVersion: number;
 }
@@ -20,6 +21,7 @@ export const defaultSettings = (): Settings => ({
   calendarIds: ["primary"],
   yamlPath: "Calendar/events.yaml",
   syncOnStartup: true,
+  autoSignIn: false,
   syncIntervalMinutes: 5,
   settingsVersion: 2, // fresh installs need no migration (see migrateSettings)
 });
@@ -89,6 +91,10 @@ export class GcalSettingTab extends PluginSettingTab {
 
     new Setting(containerEl).setName("Sync on startup")
       .addToggle((t) => t.setValue(s.syncOnStartup).onChange(async (v) => { s.syncOnStartup = v; await save(); }));
+
+    new Setting(containerEl).setName("Sign in automatically")
+      .setDesc("When a sync finds you signed out, open Google sign-in in your browser. Tried once until a sync succeeds again.")
+      .addToggle((t) => t.setValue(s.autoSignIn).onChange(async (v) => { s.autoSignIn = v; await save(); }));
 
     new Setting(containerEl).setName("Calendars").setDesc("Comma-separated calendar IDs; \"primary\" is your main calendar.")
       .addText((t) => t.setValue(s.calendarIds.join(", ")).onChange(async (v) => {

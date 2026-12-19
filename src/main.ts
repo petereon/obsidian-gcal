@@ -1,5 +1,5 @@
 import { debounce, type Editor, MarkdownView, normalizePath, Notice, Plugin, requestUrl, TFile } from "obsidian";
-import { authHeaders, type FetchJson, GcalError, getToken, listCalendars } from "./gcal";
+import { authHeaders, type FetchJson, GcalError, getToken, listCalendars, login } from "./gcal";
 import { BAD_PATH, fetchError, type HumanError, humanError, NOT_READY, noticeText, partialError, SETUP_NEEDED, type StatusEvent, nextStatus, type SyncStatus } from "./humanize";
 import { CALENDAR_VIEW, CalendarView } from "./calendar";
 import { detectViewLocale } from "./locale";
@@ -38,6 +38,8 @@ export default class GcalEventsPlugin extends Plugin {
   private loadState: LoadState = { draining: false, stopped: false, ready: false }; // stopped = unloaded; ready: see onLayoutReady
   private intervalId?: number;
   private startupTimer?: number;
+  private gcalSigningIn?: AbortController; // set while gcloud waits for the browser sign-in
+  private gcalAutoSignInUsed = false; // one automatic sign-in until a sync succeeds again, so a closed tab is not reopened
   // gcal-prefixed: a plain name could overwrite a member of Obsidian's Plugin/Component (see CalendarView's DOM fields)
   gcalSyncStatus: SyncStatus = { phase: "loading" }; // shown in every calendar view's toolbar; set only via gcalStatus
 
@@ -134,6 +136,7 @@ export default class GcalEventsPlugin extends Plugin {
   onunload() {
     this.loadState.stopped = true; // no further gap or poll syncs
     window.clearTimeout(this.startupTimer); // registerInterval clears the interval itself
+    this.gcalSigningIn?.abort();
     this.gcalSettingsChanged.cancel();
   }
 
@@ -166,6 +169,35 @@ export default class GcalEventsPlugin extends Plugin {
   // Sync button / Retry: a non-silent sync of visible ± 14 days, fetched again even if loaded. Running sync: nothing to do.
   gcalSyncVisible(visible: Range) {
     if (!this.syncing) void this.sync({ silent: false, range: withMargin(visible) });
+  }
+
+  // Runs gcloud's browser sign-in, then syncs. Calling it again while it waits (tab closed by mistake) reopens the page.
+  async gcalSignIn() {
+    if (!this.settings.gcloudPath) return this.gcalOpenSettings();
+    this.gcalSigningIn?.abort();
+    const run = (this.gcalSigningIn = new AbortController());
+    this.gcalStatus({ type: "signin" });
+    new Notice("Opening Google sign-in in your browser…");
+    try {
+      await login(this.settings.gcloudPath, run.signal);
+    } catch (e) {
+      if (run.signal.aborted) return; // replaced, ended by Sync, or the plugin unloaded
+      this.gcalSigningIn = undefined;
+      const h = humanError(e);
+      this.gcalStatus({ type: "fail", error: h });
+      return this.gcalNotify(h);
+    }
+    if (this.gcalSigningIn !== run) return;
+    this.gcalSigningIn = undefined;
+    new Notice("Signed in to Google.");
+    await this.syncLoaded();
+    this.calendars().forEach((v) => v.gcalReload()); // days on screen that were never fetched
+  }
+
+  // A notice for a failure; when signing in would fix it, clicking the notice does that.
+  private gcalNotify(h: HumanError, text = noticeText(h)) {
+    if (h.action !== "login") return void new Notice(text);
+    new Notice(`${text}\nClick to sign in.`, 15_000).noticeEl.addEventListener("click", () => void this.gcalSignIn());
   }
 
   // Every status change goes through nextStatus (humanize.ts, unit-tested).
@@ -431,11 +463,21 @@ export default class GcalEventsPlugin extends Plugin {
       this.gcalStatus({ type: "setup", problem });
       return silent ? undefined : void new Notice(noticeText(problem));
     }
+    if (this.gcalSigningIn) {
+      if (silent) return "busy";
+      this.gcalSigningIn.abort(); // Sync pressed: stop waiting (the user may have signed in from a terminal)
+      this.gcalSigningIn = undefined;
+    }
     const s = this.settings;
     const path = this.yamlPath()!; // checked by gcalConfigProblem
     const fail = (h: HumanError) => {
       this.gcalStatus({ type: "fail", error: h });
-      if (!silent) new Notice(noticeText(h));
+      if (!silent) this.gcalNotify(h);
+      // offline, gcloud cannot refresh a token either: opening a sign-in page then would not help
+      if (h.action === "login" && s.autoSignIn && !this.gcalAutoSignInUsed && navigator.onLine) {
+        this.gcalAutoSignInUsed = true;
+        void this.gcalSignIn();
+      }
     };
     try {
       this.syncing = true; // inside the try: finally resets it even if a status redraw throws
@@ -473,8 +515,9 @@ export default class GcalEventsPlugin extends Plugin {
       if (complete) this.onLoadedChange?.();
       const text = report && !(silent && !hasChanges(report)) ? formatReport(report, (id) => this.title(id) ?? id) : "";
       const partial = complete ? undefined : partialError(failed);
-      if (partial && !silent) new Notice(text ? `${noticeText(partial)}\n${text}` : noticeText(partial));
+      if (partial && !silent) this.gcalNotify(partial, text ? `${noticeText(partial)}\n${text}` : noticeText(partial));
       else if (text) new Notice(text);
+      if (complete) this.gcalAutoSignInUsed = false;
       this.gcalStatus(partial ? { type: "fail", error: partial } : { type: "ok", at: Date.now() });
       return complete ? "ok" : "partial";
     } catch (e) {

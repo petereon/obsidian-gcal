@@ -79,6 +79,8 @@ gcloud auth application-default set-quota-project <PROJECT>
 
 Then, in the plugin settings, set **Quota project** to the same `<PROJECT>`.
 
+You can also sign in from the plugin. When a sync finds you signed out, click **Sign in with Google** in the calendar (or the toolbar status, or the failure notice): the plugin runs that same `login` command, gcloud opens your browser, and you sign in there. A sync follows. The plugin reads nothing from the command's output and never sees your password. Turn on **Sign in automatically** to have the browser open by itself when a sync finds you signed out; it does so once, then waits until a sync has succeeded before doing it again.
+
 Obsidian launched from the Dock (macOS) or a desktop launcher has a thin `PATH`, so a bare `gcloud` is not found. The **gcloud path** setting must be an absolute path. Run `which gcloud` in a terminal and paste the result, or press **Detect**, which checks `/opt/homebrew/bin/gcloud`, `/usr/local/bin/gcloud`, `~/google-cloud-sdk/bin/gcloud` and `/opt/homebrew/share/google-cloud-sdk/bin/gcloud`.
 
 ## Settings
@@ -90,6 +92,7 @@ Obsidian launched from the Dock (macOS) or a desktop launcher has a thin `PATH`,
 | Events file | `Calendar/events.yaml` | Vault-relative path of the YAML store, ending in `.yaml` or `.yml` (no leading `/`, no `..`). A new path takes effect when you leave the field, press Enter or close settings. Created on first sync or first local event. Moving or renaming it inside Obsidian updates this setting; if it disappears otherwise, sync stops and asks you to fix the path instead of starting a new file. |
 | Sync interval (minutes) | `5` | Re-fetches every date range loaded this session. `0` = off. Whole numbers only. Takes effect immediately, no reload. |
 | Sync on startup | on | 5 seconds after Obsidian finishes loading, fetch the current week ± 2 weeks; a calendar tab restored at startup also gets its visible days ± 14 days as soon as the events file has been read. Off: nothing is fetched automatically at startup; the first fetch happens on the next calendar navigation or interval tick. |
+| Sign in automatically | off | Open Google sign-in in the browser when a sync finds you signed out. |
 | Calendars | `primary` | Comma-separated calendar IDs. **Load my calendars** lists your calendars with toggles. |
 
 There is no fixed sync window. The plugin fetches by date range (local days, midnight to midnight) and remembers, for the current session only, which ranges it has fetched:

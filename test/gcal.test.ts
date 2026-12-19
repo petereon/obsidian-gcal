@@ -1,6 +1,9 @@
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import errors from "./fixtures/errors.json";
-import { authHeaders, detectGcloud, type Exec, fetchCalendar, type FetchJson, GcalError, getToken, listCalendars, mapError } from "../src/gcal";
+import { authHeaders, detectGcloud, type Exec, fetchCalendar, type FetchJson, GcalError, getToken, listCalendars, login, LOGIN_CMD, mapError } from "../src/gcal";
 import { gev } from "./helpers";
 
 const bodyFor = (status: number, reason: string): any =>
@@ -105,4 +108,42 @@ test("authHeaders", () => { expect(authHeaders("T","P")).toEqual({ Authorization
 test("detectGcloud returns first existing candidate", () => {
   expect(detectGcloud(p => p === "/usr/local/bin/gcloud")).toBe("/usr/local/bin/gcloud");
   expect(detectGcloud(() => false)).toBeUndefined();
+});
+
+// a stand-in for the gcloud script: never the real one, which would open a browser
+function fakeGcloud(body: string) {
+  const dir = mkdtempSync(join(tmpdir(), "gcal-login-"));
+  const path = join(dir, "gcloud");
+  writeFileSync(path, `#!/bin/sh\n${body}\n`);
+  chmodSync(path, 0o755);
+  return { dir, path };
+}
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+test("login runs the documented command and resolves when gcloud succeeds", async () => {
+  const g = fakeGcloud('echo "gcloud $*" > "$(dirname "$0")/args"');
+  await login(g.path, new AbortController().signal);
+  expect(readFileSync(join(g.dir, "args"), "utf8").trim()).toBe(LOGIN_CMD);
+});
+
+test("login failures: gcloud exits non-zero, times out, or is missing", async () => {
+  await expect(login(fakeGcloud("exit 1").path, new AbortController().signal)).rejects.toMatchObject({ kind: "login" });
+  await expect(login(fakeGcloud("sleep 30").path, new AbortController().signal, 200)).rejects.toMatchObject({ kind: "login" });
+  await expect(login("/nonexistent/gcloud", new AbortController().signal)).rejects.toMatchObject({ kind: "no_gcloud" });
+});
+
+test("aborting a login also stops the process gcloud started", async () => {
+  const g = fakeGcloud('sleep 30 & echo $! > "$(dirname "$0")/child"; wait');
+  const abort = new AbortController();
+  const done = login(g.path, abort.signal);
+  const pidFile = join(g.dir, "child");
+  while (!existsSync(pidFile) || !readFileSync(pidFile, "utf8").trim()) await Bun.sleep(10);
+  abort.abort();
+  await expect(done).rejects.toMatchObject({ kind: "login" });
+  await Bun.sleep(50);
+  expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+});
+
+test("a sign-in without the calendar scope is a sign-in problem", () => {
+  expect(mapError(403, { error: { errors: [{ reason: "insufficientPermissions" }] } }).kind).toBe("login");
 });

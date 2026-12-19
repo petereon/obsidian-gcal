@@ -1,6 +1,6 @@
 /* Calendar view. Every rule is scoped under .gcal-cal; colours come only from Obsidian theme variables. */
 .view-content.gcal-cal {
-  --gcal-hour: 48px;
+  --gcal-hour: 56px;
   --gcal-gutter: 3.5rem;
   container-type: inline-size;
   display: flex;
@@ -81,7 +81,8 @@
   border: 0;
 }
 .gcal-cal .gcal-cal-toolbar button:focus-visible,
-.gcal-cal .gcal-cal-empty-box button:focus-visible { box-shadow: 0 0 0 2px var(--background-modifier-border-focus); }
+.gcal-cal .gcal-cal-empty-box button:focus-visible,
+.gcal-cal .gcal-cal-banner button:focus-visible { box-shadow: 0 0 0 2px var(--background-modifier-border-focus); }
 
 /* Empty state: centred over the grid area (.gcal-cal-main is position: relative); only the message box takes clicks */
 .gcal-cal .gcal-cal-empty {
@@ -108,6 +109,19 @@
 .gcal-cal .gcal-cal-empty-box p.gcal-cal-empty-loading { margin: 0; color: var(--text-muted); }
 .gcal-cal .gcal-cal-empty-title { font-weight: var(--font-semibold); color: var(--text-error); }
 .gcal-cal .gcal-cal-empty-detail { color: var(--text-muted); font-size: var(--font-ui-small); user-select: text; }
+.gcal-cal .gcal-cal-command { display: block; margin-bottom: var(--size-4-2); font-size: var(--font-ui-smaller); overflow-wrap: anywhere; user-select: text; }
+.gcal-cal .gcal-cal-problem-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--size-4-2); }
+
+/* Setup or sync problem while events are on screen */
+.gcal-cal .gcal-cal-banner {
+  flex: none;
+  padding: var(--size-4-2) var(--size-4-3);
+  background: color-mix(in srgb, var(--text-error) 8%, var(--background-primary));
+  border-bottom: 1px solid var(--divider-color);
+}
+.gcal-cal .gcal-cal-banner.is-waiting { background: var(--background-secondary); }
+.gcal-cal .gcal-cal-banner p { margin: 0 0 var(--size-2-2); }
+.gcal-cal .gcal-cal-banner .gcal-cal-problem-actions { justify-content: flex-start; }
 
 /* Body: grid on the left, detail docked right (stacked below when narrow) */
 .gcal-cal .gcal-cal-body { flex: 1 1 auto; min-height: 0; display: flex; }
@@ -146,11 +160,13 @@
 .gcal-cal .gcal-week-allday,
 .gcal-cal .gcal-week-grid {
   display: grid;
-  grid-template-columns: var(--gcal-gutter) repeat(7, minmax(0, 1fr));
+  grid-template-columns: var(--gcal-gutter) repeat(var(--gcal-days, 7), minmax(0, 1fr));
 }
 /* reserve the scrollbar width so the header columns line up with the scrolling grid */
-.gcal-cal .gcal-week-head { overflow: hidden; scrollbar-gutter: stable; }
+/* flex: none, or the 24-hour grid below squeezes the day numbers and all-day bars out of sight */
+.gcal-cal .gcal-week-head { flex: none; overflow: hidden; scrollbar-gutter: stable; }
 .gcal-cal .gcal-week-allday {
+  flex: none;
   grid-auto-rows: minmax(1.6em, auto);
   row-gap: 2px;
   padding: 2px 0;
@@ -238,12 +254,21 @@
 }
 .gcal-cal .gcal-block {
   position: absolute;
-  min-height: calc(var(--gcal-hour) / 4);
+  min-height: 16px; /* one line of text */
   border-top-color: var(--background-primary);
   border-right-color: var(--background-primary);
   border-bottom-color: var(--background-primary);
   z-index: 1;
 }
+/* under 45 minutes: one line. The time shows only if it fits whole after the title, else it wraps out of sight */
+.gcal-cal .gcal-block.is-short { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 100px var(--size-2-3); padding-top: 0; padding-bottom: 0; line-height: 1.15; }
+.gcal-cal .gcal-block.is-short .gcal-ev-title { max-width: 100%; }
+.gcal-cal .gcal-block.is-short .gcal-ev-time { flex: none; }
+/* side by side: wrap the title instead of cutting it to two letters */
+.gcal-cal .gcal-block.is-narrow { padding-left: var(--size-2-1); padding-right: 0; }
+.gcal-cal .gcal-block.is-narrow:not(.is-short) .gcal-ev-title { display: block; }
+.gcal-cal .gcal-block.is-narrow:not(.is-short) .gcal-ev-name { white-space: normal; overflow-wrap: anywhere; }
+.gcal-cal .gcal-block.is-narrow:not(.is-short) .gcal-task-icon { vertical-align: middle; margin-left: var(--size-2-1); }
 .gcal-cal .gcal-bar { margin: 0 2px; display: flex; align-items: center; }
 .gcal-cal .gcal-bar.continues-before { margin-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .gcal-cal .gcal-bar.continues-after { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
@@ -296,6 +321,26 @@
 }
 .gcal-cal button.gcal-more:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
 
+/* Narrow month: a dot per event in the cell, the picked day's events listed underneath */
+.gcal-cal .gcal-month.is-narrow .gcal-month-grid { flex: 0 1 auto; grid-template-rows: repeat(var(--gcal-rows, 5), minmax(2.9em, auto)); }
+.gcal-cal .gcal-month.is-narrow .gcal-month-cell { align-items: center; cursor: pointer; }
+.gcal-cal .gcal-month.is-narrow .gcal-daynum { align-self: center; }
+.gcal-cal .gcal-month-cell.is-picked { background: var(--background-modifier-hover); box-shadow: inset 0 0 0 2px var(--interactive-accent); }
+.gcal-cal .gcal-month-cell:focus-visible { box-shadow: inset 0 0 0 2px var(--background-modifier-border-focus); }
+.gcal-cal .gcal-month-dots { display: flex; gap: var(--size-2-1); min-height: 8px; }
+.gcal-cal .gcal-day-list {
+  flex: 1 1 8em;
+  min-height: 7em;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2-2);
+  padding: var(--size-4-2) var(--size-4-3);
+  border-top: 1px solid var(--divider-color);
+}
+.gcal-cal .gcal-day-list h4 { margin: 0; font-size: var(--font-ui-small); color: var(--text-muted); }
+.gcal-cal .gcal-day-list .gcal-ev { min-height: 32px; font-size: var(--font-ui-small); }
+
 /* Event states; order matters: missing/local adjust the border, selection draws on top */
 .gcal-cal .gcal-ev.is-past { opacity: 0.55; }
 /* declined: hollow and struck through, like Google Calendar */
@@ -321,6 +366,7 @@
 .gcal-cal .gcal-detail-fields dt { color: var(--text-muted); font-size: var(--font-ui-smaller); }
 .gcal-cal .gcal-detail-fields dd { margin: 0; overflow-wrap: anywhere; }
 .gcal-cal .gcal-detail-desc {
+  margin-top: var(--size-4-4);
   white-space: normal;
   overflow-wrap: anywhere;
   padding: var(--size-4-2) 0;

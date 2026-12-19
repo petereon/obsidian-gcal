@@ -48,6 +48,17 @@ export function joinLinks(rec: EventRecord): { url: string; label: string }[] {
   return [...found.values()].sort((a, b) => Number(b.label === "Join Zoom") - Number(a.label === "Join Zoom"));
 }
 
+/** Name of an event block for its tooltip and screen readers: title, when, and the states otherwise shown only by styling. */
+export function eventLabel(rec: EventRecord, name: string, tasks: "none" | "open" | "done", locale?: string): string {
+  return [
+    name,
+    whenText(rec, locale ?? viewLocale),
+    declined(rec) && "declined",
+    !rec.remote ? "local event" : rec.remote.state === "missing" && "removed from Google Calendar",
+    tasks === "open" ? "open tasks" : tasks === "done" && "tasks done",
+  ].filter(Boolean).join(", ");
+}
+
 /** `locale` defaults to the user's regional one; tests pass it for determinism. */
 export function whenText(rec: EventRecord, locale: string | undefined = viewLocale): string {
   const day = new Intl.DateTimeFormat(locale, { weekday: "short", month: "short", day: "numeric" });

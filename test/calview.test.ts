@@ -103,3 +103,10 @@ test("lookBackRange: reaches 35 days before a recurring meeting, unless the view
   expect(lookBackRange(before, "2026-12-22")).toEqual(before);
   expect(lookBackRange(week, undefined)).toEqual(week);
 });
+
+test("narrow week view: days start at the anchor and step by the same count", () => {
+  expect(visibleRange("week", "2026-12-20", 3)).toEqual({ from: "2026-12-20", to: "2026-12-23" });
+  expect(visibleRange("month", "2026-12-18", 3)).toEqual(visibleRange("month", "2026-12-18"));
+  expect(shiftAnchor("week", "2026-12-30", 1, 3)).toBe("2027-01-02");
+  expect(norm(toolbarTitle("week", "2026-12-16", "en-US", 3))).toBe("December 16 – 18, 2026");
+});

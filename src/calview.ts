@@ -21,7 +21,9 @@ export function keepAttr(tag: string, name: string, value: string): boolean {
   return KEEP_ATTRS.has(n);
 }
 
-export const visibleRange = (mode: Mode, anchor: string): Range => (mode === "week" ? weekRange(anchor) : monthGrid(anchor));
+/** Week view: the Monday week around `anchor`, or in a narrow pane `days` days starting at `anchor`. Month view: the grid. */
+export const visibleRange = (mode: Mode, anchor: string, days = 7): Range =>
+  mode === "month" ? monthGrid(anchor) : days === 7 ? weekRange(anchor) : { from: anchor, to: addDays(anchor, days) };
 
 /**
  * The range to ask the loader for: `visible`, reaching back 35 days before `day`, the selected recurring meeting's (a
@@ -34,16 +36,16 @@ export function lookBackRange(visible: Range, day: string | undefined): Range {
   return back < visible.from ? { from: back, to: visible.to } : visible;
 }
 
-/** One week, or to the 1st of the previous/next month. */
-export function shiftAnchor(mode: Mode, anchor: string, dir: 1 | -1): string {
+/** By the days shown in week view, or to the 1st of the previous/next month. */
+export function shiftAnchor(mode: Mode, anchor: string, dir: 1 | -1, days = 7): string {
   const d = parseYmd(anchor);
-  return ymd(mode === "week" ? new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7 * dir) : new Date(d.getFullYear(), d.getMonth() + dir, 1));
+  return ymd(mode === "week" ? new Date(d.getFullYear(), d.getMonth(), d.getDate() + days * dir) : new Date(d.getFullYear(), d.getMonth() + dir, 1));
 }
 
 /** "December 14 – 20, 2026" / "December 2026", in `locale`. */
-export function toolbarTitle(mode: Mode, anchor: string, locale: string | undefined = viewLocale): string {
+export function toolbarTitle(mode: Mode, anchor: string, locale: string | undefined = viewLocale, days = 7): string {
   if (mode === "month") return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(parseYmd(anchor));
-  const r = weekRange(anchor);
+  const r = visibleRange(mode, anchor, days);
   const last = parseYmd(r.to);
   last.setDate(last.getDate() - 1);
   return new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", year: "numeric" }).formatRange(parseYmd(r.from), last);

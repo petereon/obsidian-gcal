@@ -3,15 +3,15 @@
 // error text never reaches a title or detail.
 import { clock } from "./calview";
 import { viewLocale } from "./locale";
-import { GcalError } from "./gcal";
+import { GcalError, LOGIN_CMD } from "./gcal";
 import { ymd } from "./range";
 import { StoreError } from "./store";
 
-/** action: what the status button does. settings = open this plugin's settings; retry = sync again. */
-export type HumanError = { title: string; detail?: string; action?: "settings" | "retry" | "none" };
+/** action: what the status button does. settings = open this plugin's settings; retry = sync again; login = Google sign-in. */
+export type HumanError = { title: string; detail?: string; action?: "settings" | "retry" | "login" | "none" };
 
 /** loading: before the plugin is ready (see main.ts onLayoutReady). lastOkAt: ms epoch of the last "ok" sync this session. */
-export type SyncStatus = { phase: "loading" | "idle" | "syncing" | "setup" | "error"; lastOkAt?: number; error?: HumanError };
+export type SyncStatus = { phase: "loading" | "idle" | "syncing" | "signin" | "setup" | "error"; lastOkAt?: number; error?: HumanError };
 
 export const SETUP_NEEDED: HumanError = {
   title: "Set up Google Calendar",
@@ -45,8 +45,8 @@ const VAULT: HumanError = {
   action: "retry",
 };
 
-const GCAL: Record<GcalError["kind"], [string, "settings" | "retry"]> = {
-  login: ["Google sign-in needed", "retry"], // fixed by a terminal command (in the detail), then Sync
+const GCAL: Record<GcalError["kind"], [string, "settings" | "retry" | "login"]> = {
+  login: ["Google sign-in needed", "login"],
   no_gcloud: ["gcloud not found", "settings"],
   api_disabled: ["Google Calendar API is not enabled", "settings"],
   forbidden: ["No permission to use the quota project", "settings"],
@@ -99,6 +99,7 @@ export type StatusEvent =
   | { type: "setup"; problem: HumanError } // gcloud path / quota project missing or events-file path invalid
   | { type: "configOk" } // settings complete again: leave setup
   | { type: "start" } // a sync began
+  | { type: "signin" } // waiting for the user to sign in to Google in the browser
   | { type: "ok"; at: number } // every calendar fetched and written
   | { type: "fail"; error: HumanError }; // full failure, partial failure or unexpected error
 
@@ -110,6 +111,7 @@ export function nextStatus(prev: SyncStatus, ev: StatusEvent): SyncStatus {
     case "setup": return { phase: "setup", lastOkAt, error: ev.problem };
     case "configOk": return prev.phase === "setup" ? { phase: "idle", lastOkAt } : prev;
     case "start": return { phase: "syncing", lastOkAt };
+    case "signin": return { phase: "signin", lastOkAt };
     case "ok": return { phase: "idle", lastOkAt: ev.at };
     case "fail": return { phase: "error", lastOkAt, error: ev.error };
   }
@@ -117,11 +119,18 @@ export function nextStatus(prev: SyncStatus, ev: StatusEvent): SyncStatus {
 
 export const noticeText = (h: HumanError): string => (h.detail ? `${h.title}. ${h.detail}` : h.title);
 
+/** Splits the login command off an error detail, so it can be shown and copied on its own. */
+export function splitCommand(detail: string): { text: string; command?: string } {
+  if (!detail.includes(LOGIN_CMD)) return { text: detail };
+  return { text: detail.replace(LOGIN_CMD, "").trim(), command: LOGIN_CMD };
+}
+
 /** Short toolbar text. Times are local; locale only affects the weekday name. */
 export function statusText(s: SyncStatus, now: number, locale: string | undefined = viewLocale): string {
   switch (s.phase) {
     case "loading": return "Loading…";
     case "syncing": return "Syncing…";
+    case "signin": return "Waiting for Google sign-in…";
     case "setup": return s.error?.title ?? SETUP_NEEDED.title;
     case "error": return `Sync failed: ${s.error?.title ?? GENERIC.title}`;
   }
@@ -140,13 +149,14 @@ export function statusText(s: SyncStatus, now: number, locale: string | undefine
  *  manual: the user pressed Sync/Retry, so the result is announced even when it equals the last one. */
 export function liveText(prevKey: string, s: SyncStatus, now: number, manual = false): { key: string; text: string } | undefined {
   if (s.phase === "syncing" || s.phase === "loading") return undefined;
-  const key = s.phase === "error" || s.phase === "setup" ? `${s.phase}|${s.error?.title ?? ""}` : "ok";
+  const key = s.phase === "error" || s.phase === "setup" ? `${s.phase}|${s.error?.title ?? ""}` : s.phase === "signin" ? "signin" : "ok";
   return key === prevKey && !manual ? undefined : { key, text: statusText(s, now) };
 }
 
 /** What clicking the status does; undefined = plain text. */
-export function statusAction(s: SyncStatus): "settings" | "retry" | undefined {
+export function statusAction(s: SyncStatus): "settings" | "retry" | "login" | undefined {
   if (s.phase === "setup") return "settings";
+  if (s.phase === "signin") return "login"; // opens the sign-in page again
   if (s.phase !== "error") return undefined;
   const a = s.error?.action ?? "retry";
   return a === "none" ? undefined : a;
