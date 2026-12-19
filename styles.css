@@ -308,6 +308,10 @@
 .gcal-cal .gcal-cal-detail h4 { margin: var(--size-4-4) 0 var(--size-4-1); font-size: var(--font-ui-small); color: var(--text-muted); }
 .gcal-cal .gcal-detail-empty { color: var(--text-faint); font-size: var(--font-ui-smaller); }
 .gcal-cal .gcal-detail-notes { margin: 0; padding-left: var(--size-4-4); }
+.gcal-cal .gcal-detail-notes li { overflow-wrap: anywhere; }
+.gcal-cal .gcal-note-line { color: var(--text-muted); }
+.gcal-cal .gcal-note-preview { font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.gcal-cal .gcal-note-preview:empty { display: none; }
 .gcal-cal .gcal-task {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

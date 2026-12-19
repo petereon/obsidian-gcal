@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { frontmatterRefs, parseInlineRefs, parseTaskRefs, RefIndex, type TaskRef } from "../src/refs";
+import { frontmatterRefs, parseInlineRefLines, parseInlineRefs, parseTaskRefs, RefIndex, refPreview, type TaskRef } from "../src/refs";
 
 test("inline refs: variants, dedupe, order", () => {
   expect(parseInlineRefs("a [event:: evt-aaaaaaaa] b [event::evt-bbbbbbbb ] c [event:: evt-aaaaaaaa]")).toEqual(["evt-aaaaaaaa", "evt-bbbbbbbb"]);
@@ -182,4 +182,72 @@ test("index: hasTasks agrees with tasksFor; setNote copies tasks", () => {
   expect(idx.hasTasks("evt-zzzzzzzz")).toBe(false);
   tasks.length = 0;
   expect(idx.hasTasks(A)).toBe(true);
+});
+
+test("inline ref lines: one entry per (line, id) with original line numbers", () => {
+  const text = `[event:: ${A}]\nplain\n[event:: ${B}] x [event:: ${A}] [event::${B} ]`;
+  expect(parseInlineRefLines(text)).toEqual([
+    { id: A, line: 0 },
+    { id: B, line: 2 },
+    { id: A, line: 2 },
+  ]);
+});
+
+test("inline ref lines: code ignored, CRLF same as LF, invalid ids ignored", () => {
+  const text = `intro\n\`\`\`\n[event:: ${A}]\n\`\`\`\n\`[event:: ${A}]\` [event:: ${B}]\n[event:: evt-bad] [event:: evt-AAAAAAAA]`;
+  expect(parseInlineRefLines(text)).toEqual([{ id: B, line: 4 }]);
+  expect(parseInlineRefLines(text.replace(/\n/g, "\r\n"))).toEqual([{ id: B, line: 4 }]);
+  expect(parseInlineRefLines("")).toEqual([]);
+});
+
+test("inline ref lines agree with parseInlineRefs on single-line refs", () => {
+  for (const text of [`a [event:: ${A}]\n~~~\n[event:: ${B}]\n~~~\n[event:: ${B}] [event:: ${A}]`, "```\n[event:: evt-aaaaaaaa]\n```\n`[event:: evt-bbbbbbbb]` [event:: evt-cccccccc]"]) {
+    expect([...new Set(parseInlineRefLines(text).map((r) => r.id))]).toEqual(parseInlineRefs(text));
+  }
+});
+
+test("index: refsFor lists inline lines, one row for property-only notes, sorted by path then line", () => {
+  const map: Record<string, string> = { [A]: A, "evt-oldoldol": A, [B]: B };
+  const idx = new RefIndex((id) => map[id]);
+  idx.setNote("b.md", [A, B], [], [{ id: A, line: 7 }, { id: B, line: 3 }, { id: "evt-oldoldol", line: 2 }]);
+  idx.setNote("a.md", [A]); // property only
+  idx.setNote("c.md", [B, A], [], [{ id: B, line: 1 }]); // inline B, property A
+  idx.setNote("d.md", ["evt-oldoldol", A], [], [{ id: A, line: 4 }, { id: "evt-oldoldol", line: 4 }]); // alias + canonical on one line
+  expect(idx.refsFor(A)).toEqual([
+    { path: "a.md" },
+    { path: "b.md", line: 2 },
+    { path: "b.md", line: 7 },
+    { path: "c.md" },
+    { path: "d.md", line: 4 },
+  ]);
+  expect(idx.refsFor(B)).toEqual([{ path: "b.md", line: 3 }, { path: "c.md", line: 1 }]);
+  expect(idx.refsFor("evt-zzzzzzzz")).toEqual([]);
+  expect(idx.notesFor(A)).toEqual(["a.md", "b.md", "c.md", "d.md"]);
+});
+
+test("index: ref lines are copied, replaced, moved on rename and dropped on remove", () => {
+  const idx = new RefIndex((id) => id);
+  const lines = [{ id: A, line: 1 }];
+  idx.setNote("a.md", [A], [], lines);
+  lines.length = 0;
+  expect(idx.refsFor(A)).toEqual([{ path: "a.md", line: 1 }]);
+  idx.setNote("a.md", [A], [], [{ id: A, line: 5 }]);
+  expect(idx.refsFor(A)).toEqual([{ path: "a.md", line: 5 }]);
+  idx.renameNote("a.md", "z.md");
+  expect(idx.refsFor(A)).toEqual([{ path: "z.md", line: 5 }]);
+  idx.setNote("z.md", [A]);
+  expect(idx.refsFor(A)).toEqual([{ path: "z.md" }]);
+  idx.setNote("z.md", [A], [], [{ id: A, line: 0 }]);
+  idx.removeNote("z.md");
+  idx.setNote("z.md", [A]);
+  expect(idx.refsFor(A)).toEqual([{ path: "z.md" }]);
+});
+
+test("refPreview: markers dropped, whitespace collapsed, truncated", () => {
+  expect(refPreview(`  - [ ] call   vendor [event:: ${A}]  `)).toBe("- [ ] call vendor");
+  expect(refPreview(`[event:: ${A}]`)).toBe("");
+  expect(refPreview("line\r")).toBe("line");
+  const long = "x".repeat(100);
+  expect(refPreview(long)).toBe(`${"x".repeat(79)}…`);
+  expect(refPreview("y".repeat(80))).toBe("y".repeat(80));
 });

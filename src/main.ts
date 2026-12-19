@@ -3,7 +3,7 @@ import { authHeaders, type FetchJson, GcalError, getToken, listCalendars } from 
 import { BAD_PATH, fetchError, type HumanError, humanError, NOT_READY, noticeText, partialError, SETUP_NEEDED, type SyncStatus } from "./humanize";
 import { CALENDAR_VIEW, CalendarView } from "./calendar";
 import { EventSuggestModal, LocalEventModal } from "./modals";
-import { frontmatterRefs, parseInlineRefs, parseTaskRefs, RefIndex } from "./refs";
+import { frontmatterRefs, parseInlineRefLines, parseInlineRefs, parseTaskRefs, RefIndex } from "./refs";
 import type { Report } from "./reconcile";
 import { displayTitle, type EventRecord, newId, type Store } from "./schema";
 import { defaultSettings, GcalSettingTab, type Settings } from "./settings";
@@ -79,8 +79,7 @@ export default class GcalEventsPlugin extends Plugin {
     });
     this.registerEvent(this.app.metadataCache.on("changed", (file, data, cache) => {
       if (file.extension !== "md") return;
-      const fm = frontmatterRefs(cache.frontmatter);
-      this.refs.setNote(file.path, [...new Set([...fm, ...parseInlineRefs(data)])], parseTaskRefs(data, fm));
+      this.gcalSetNote(file.path, data, frontmatterRefs(cache.frontmatter));
       this.renderCalendarsSoon(); // task icons change with the ref index; a bulk external change redraws once
     }));
     this.registerEvent(this.app.vault.on("rename", (f, oldPath) => {
@@ -290,14 +289,20 @@ export default class GcalEventsPlugin extends Plugin {
     return true;
   }
 
+  // Note ids, tasks and inline-reference lines of one note, all from the same text.
+  private gcalSetNote(path: string, text: string, fm: string[]) {
+    this.refs.setNote(path, [...new Set([...fm, ...parseInlineRefs(text)])], parseTaskRefs(text, fm), parseInlineRefLines(text));
+  }
+
+  private async gcalIndexFile(f: TFile) {
+    const body = await this.app.vault.cachedRead(f);
+    // read the cache after the await so a "changed" event that fired meanwhile is not overwritten with stale frontmatter
+    this.gcalSetNote(f.path, body, frontmatterRefs(this.app.metadataCache.getFileCache(f)?.frontmatter));
+  }
+
   // Initial backlink pass; metadataCache "changed" keeps it current afterwards.
   private async indexNotes() {
-    await Promise.all(this.app.vault.getMarkdownFiles().map(async (f) => {
-      const body = await this.app.vault.cachedRead(f);
-      // read the cache after the await so a "changed" event that fired meanwhile is not overwritten with stale frontmatter
-      const fm = frontmatterRefs(this.app.metadataCache.getFileCache(f)?.frontmatter);
-      this.refs.setNote(f.path, [...new Set([...fm, ...parseInlineRefs(body)])], parseTaskRefs(body, fm));
-    }));
+    await Promise.all(this.app.vault.getMarkdownFiles().map((f) => this.gcalIndexFile(f)));
   }
 
   // Chips are computed from title(id) when rendered, so open notes must re-render after the store changes.

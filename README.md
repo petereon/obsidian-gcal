@@ -102,7 +102,7 @@ A week (Monday first) or month grid, picked with the **Week/Month** selector. **
 - **Detail panel:** click an event, or focus it with Tab and press Enter or Space. The panel opens at the right of the grid (below it when the pane is narrow) and closes with **✕**. It shows only the title (`(no title)` when there is none), **When**, **Creator**, **Organizer** (each hidden when empty), the description, **Open in Google Calendar** (remote events with an `https` link), **Copy ID**, **Tasks** and **Notes**. An HTML description is sanitized: images, frames, scripts, styles and forms are removed, links open in your browser, and only `http`, `https` and `mailto` links stay clickable. A plain-text description keeps its line breaks.
 - **Tasks:** the checkbox tasks linked to the event (see [Referencing events](#referencing-events)), each with its done state, text and note. Clicking one opens the note at that line.
 - **Task icon:** an event with linked tasks shows a check-circle icon next to its title in the grid: grey while any task is open, green when all are done.
-- **Notes:** the notes that reference the event; click one to open it.
+- **Notes:** one row per line that references the event inline, showing the note name, `:` and the line number, with a short preview of that line below (the reference itself left out). Clicking a row opens the note at that line. A note that references the event only through its `event`/`events` property gets one row without a line number and opens normally. A reference on a line already listed under **Tasks** is not repeated.
 
 ## Referencing events
 

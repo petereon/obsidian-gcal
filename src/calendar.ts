@@ -1,10 +1,11 @@
-import { ItemView, Notice, sanitizeHTMLToDom, setIcon, TFile, type WorkspaceLeaf } from "obsidian";
+import { type App, ItemView, Notice, sanitizeHTMLToDom, setIcon, TFile, type WorkspaceLeaf } from "obsidian";
 import { hm, isPast, keepAttr, type Mode, nowLine, scrollMinute, shiftAnchor, STRIP_TAGS, taskState, type TaskState, toolbarTitle, visibleRange } from "./calview";
 import { SETUP_NEEDED, statusAction, statusText } from "./humanize";
 import { descriptionKind, person, textToLines, whenText } from "./format";
 import { calendarColor, monthCells, occurrences, packDay, weekAllDay } from "./layout";
 import type GcalEventsPlugin from "./main";
 import { addDays, missingParts, monthGrid, parseYmd, weekRange, ymd } from "./range";
+import { refPreview } from "./refs";
 import { displayTitle, type EventRecord, type GTime } from "./schema";
 
 export const CALENDAR_VIEW = "gcal-events-calendar";
@@ -20,6 +21,23 @@ function timeRange(rec: EventRecord): string {
   const s = new Date((rec.start as GTime | undefined)?.dateTime ?? NaN), e = new Date((rec.end as GTime | undefined)?.dateTime ?? NaN);
   if (Number.isNaN(s.getTime())) return "";
   return Number.isNaN(e.getTime()) ? t.format(s) : `${t.format(s)} – ${t.format(e)}`;
+}
+
+// Opens a note through the vault API, at a line when given (same call as the obsidian-tasks plugin uses).
+function openNote(app: App, path: string, line?: number) {
+  const file = app.vault.getAbstractFileByPath(path);
+  if (!(file instanceof TFile)) return void new Notice(`${path} no longer exists.`);
+  void app.workspace.getLeaf(false).openFile(file, line === undefined ? undefined : { eState: { line: Math.max(0, line) } });
+}
+
+// Enter/Space on a role=button element runs its action, like a click.
+function activate(el: HTMLElement, run: () => void) {
+  el.onclick = run;
+  el.onkeydown = (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    run();
+  };
 }
 
 // Google descriptions are untrusted: sanitizeHTMLToDom, then strip anything it left that could load, run or navigate.
@@ -457,25 +475,32 @@ export class CalendarView extends ItemView {
       box.disabled = true;
       t.createSpan({ cls: "gcal-task-text", text: task.text });
       t.createSpan({ cls: "gcal-task-path", text: path });
-      const open = async () => {
-        const f = this.app.vault.getAbstractFileByPath(path);
-        if (f instanceof TFile) await this.app.workspace.getLeaf(false).openFile(f, { eState: { line: task.line } });
-      };
-      t.onclick = () => void open();
-      t.onkeydown = (e) => {
-        if (e.key !== "Enter" && e.key !== " ") return;
-        e.preventDefault();
-        void open();
-      };
+      activate(t, () => openNote(this.app, path, task.line));
     }
 
     el.createEl("h4", { text: "Notes" });
-    const paths = this.plugin.refs.notesFor(r.id);
-    if (!paths.length) return void el.createDiv({ cls: "gcal-detail-empty", text: "No notes reference this event." });
+    // an inline reference on a line already listed as a task of this event is not repeated; property-only rows stay
+    const taskLines = new Set(tasks.map(({ path, task }) => `${task.line}|${path}`));
+    const refs = this.plugin.refs.refsFor(r.id).filter((x) => x.line === undefined || !taskLines.has(`${x.line}|${x.path}`));
+    if (!refs.length) return void el.createDiv({ cls: "gcal-detail-empty", text: "No notes reference this event." });
     const ul = el.createEl("ul", { cls: "gcal-detail-notes" });
-    for (const path of paths) {
-      const a = ul.createEl("li").createEl("a", { text: path, href: "#" });
-      a.onclick = (ev) => { ev.preventDefault(); void this.app.workspace.openLinkText(path, "", false); };
+    const previews = new Map<string, { line: number; out: HTMLElement }[]>();
+    for (const { path, line } of refs) {
+      const li = ul.createEl("li");
+      const a = li.createEl("a", { href: "#", attr: { title: path, "data-gcal-key": `note|${line ?? ""}|${path}` } });
+      a.createSpan({ text: path.replace(/^.*\//, "").replace(/\.md$/, "") });
+      if (line !== undefined) a.createSpan({ cls: "gcal-note-line", text: `:${line + 1}` });
+      a.onclick = (ev) => { ev.preventDefault(); openNote(this.app, path, line); };
+      if (line !== undefined) previews.set(path, [...(previews.get(path) ?? []), { line, out: li.createDiv("gcal-note-preview") }]);
+    }
+    // previews read lazily from the vault cache (text only); a note that is gone or unreadable leaves them empty
+    for (const [path, rows] of previews) {
+      const f = this.app.vault.getAbstractFileByPath(path);
+      if (!(f instanceof TFile)) continue;
+      void this.app.vault.cachedRead(f).then((text) => {
+        const lines = text.split("\n");
+        for (const { line, out } of rows) out.setText(refPreview(lines[line] ?? ""));
+      }, () => {});
     }
   }
 }

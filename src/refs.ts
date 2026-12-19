@@ -34,6 +34,23 @@ export function parseInlineRefs(text: string): string[] {
   return [...ids];
 }
 
+export type LineRef = { id: string; line: number };
+
+/** Inline refs with their 0-based line in the original text: one entry per (line, id), code ignored. */
+export function parseInlineRefLines(text: string): LineRef[] {
+  const out: LineRef[] = [];
+  stripCodeLines(text).forEach((code, line) => {
+    for (const id of new Set(Array.from(code.matchAll(INLINE), (m) => m[1]))) out.push({ id, line });
+  });
+  return out;
+}
+
+/** One-line preview of a referencing line: markers dropped, whitespace collapsed, at most 80 characters. */
+export function refPreview(line: string): string {
+  const s = line.replace(INLINE, "").replace(/\s+/g, " ").trim();
+  return s.length > 80 ? `${s.slice(0, 79)}…` : s;
+}
+
 export type TaskRef = { id: string; line: number; text: string; done: boolean };
 
 const TASK = /^\s*(?:[-*+]|\d+[.)])\s+\[( |x|X)\]\s+(.*)$/;
@@ -73,26 +90,31 @@ export function frontmatterRefs(fm: Record<string, unknown> | undefined): string
 export class RefIndex {
   private notes = new Map<string, string[]>();
   private tasks = new Map<string, TaskRef[]>();
+  private lines = new Map<string, LineRef[]>();
 
   constructor(private resolve: (id: string) => string | undefined) {}
 
-  setNote(path: string, ids: string[], tasks: TaskRef[] = []): void {
+  setNote(path: string, ids: string[], tasks: TaskRef[] = [], lines: LineRef[] = []): void {
     if (ids.length) this.notes.set(path, [...new Set(ids)]);
     else this.notes.delete(path);
     if (tasks.length) this.tasks.set(path, [...tasks]);
     else this.tasks.delete(path);
+    if (lines.length) this.lines.set(path, [...lines]);
+    else this.lines.delete(path);
   }
 
   removeNote(path: string): void {
     this.notes.delete(path);
     this.tasks.delete(path);
+    this.lines.delete(path);
   }
 
   renameNote(from: string, to: string): void {
-    const tasks = this.tasks.get(from);
-    if (tasks) {
-      this.tasks.delete(from);
-      this.tasks.set(to, tasks);
+    for (const m of [this.tasks, this.lines] as Map<string, unknown>[]) {
+      const v = m.get(from);
+      if (v === undefined) continue;
+      m.delete(from);
+      m.set(to, v);
     }
     const ids = this.notes.get(from);
     if (!ids) return;
@@ -109,6 +131,17 @@ export class RefIndex {
       if (ids.some((id) => this.resolve(id) === canonicalId)) paths.push(path);
     }
     return paths.sort();
+  }
+
+  /** One entry per inline-reference line; a note that references the event only through properties gets one entry without a line. */
+  refsFor(canonicalId: string): { path: string; line?: number }[] {
+    const out: { path: string; line?: number }[] = [];
+    for (const path of this.notesFor(canonicalId)) {
+      const hits = (this.lines.get(path) ?? []).filter((r) => this.resolve(r.id) === canonicalId).map((r) => r.line);
+      if (!hits.length) out.push({ path });
+      for (const line of [...new Set(hits)].sort((a, b) => a - b)) out.push({ path, line });
+    }
+    return out;
   }
 
   tasksFor(canonicalId: string): { path: string; task: TaskRef }[] {
