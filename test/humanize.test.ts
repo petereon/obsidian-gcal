@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { GcalError, LOGIN_CMD } from "../src/gcal";
-import { BAD_PATH, CANT_REACH, fetchError, humanError, nextStatus, noticeText, partialError, SETUP_NEEDED, statusAction, statusText } from "../src/humanize";
+import { BAD_PATH, CANT_REACH, fetchError, humanError, liveText, nextStatus, noticeText, partialError, SETUP_NEEDED, statusAction, statusText } from "../src/humanize";
 import { parseStore, StoreError } from "../src/store";
 import { syncText } from "../src/sync";
 import { OPTS } from "./helpers";
@@ -169,4 +169,24 @@ test("statusAction", () => {
   expect(statusAction({ phase: "error", error: { title: "x", action: "retry" } })).toBe("retry");
   expect(statusAction({ phase: "error", error: { title: "x", action: "none" } })).toBeUndefined();
   expect(statusAction({ phase: "error", error: { title: "x" } })).toBe("retry");
+});
+
+test("liveText: announces only failures, setup and recovery (plus a manual sync's result), never a quiet poll", () => {
+  const now = Date.now();
+  const err = { phase: "error" as const, error: { title: "Google sign-in needed" } };
+  // quiet poll / navigation: idle → syncing → idle says nothing
+  expect(liveText("ok", { phase: "syncing", lastOkAt: 1 }, now)).toBeUndefined();
+  expect(liveText("ok", { phase: "idle", lastOkAt: now }, now)).toBeUndefined();
+  expect(liveText("ok", { phase: "loading" }, now)).toBeUndefined();
+  // a failure is announced once; the same failure on the next poll is not
+  expect(liveText("ok", err, now)).toEqual({ key: "error|Google sign-in needed", text: "Sync failed: Google sign-in needed" });
+  expect(liveText("error|Google sign-in needed", err, now)).toBeUndefined();
+  expect(liveText("error|Google sign-in needed", { phase: "syncing" }, now)).toBeUndefined();
+  // recovery and setup
+  expect(liveText("error|Google sign-in needed", { phase: "idle", lastOkAt: now }, now)).toEqual({ key: "ok", text: "Synced just now" });
+  expect(liveText("ok", { phase: "setup", error: SETUP_NEEDED }, now)?.text).toBe("Set up Google Calendar");
+  // manual sync: its result is announced even when nothing changed, but not while it runs
+  expect(liveText("ok", { phase: "idle", lastOkAt: now }, now, true)).toEqual({ key: "ok", text: "Synced just now" });
+  expect(liveText("error|Google sign-in needed", err, now, true)?.text).toBe("Sync failed: Google sign-in needed");
+  expect(liveText("ok", { phase: "syncing" }, now, true)).toBeUndefined();
 });

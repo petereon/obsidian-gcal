@@ -335,6 +335,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.gcal-cal .gcal-note-preview.is-empty { height: 0; }
 .gcal-cal .gcal-task {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

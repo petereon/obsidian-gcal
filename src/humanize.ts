@@ -134,6 +134,15 @@ export function statusText(s: SyncStatus, now: number, locale?: string): string 
   return `Synced ${new Intl.DateTimeFormat(locale, { weekday: "short" }).format(at)} ${time}`;
 }
 
+/** What the hidden live region should say, given the key it last announced (start with "ok"); undefined = stay quiet.
+ *  Only failures, setup and recovery from them are announced, so quiet polls and navigation fetches say nothing.
+ *  manual: the user pressed Sync/Retry, so the result is announced even when it equals the last one. */
+export function liveText(prevKey: string, s: SyncStatus, now: number, manual = false): { key: string; text: string } | undefined {
+  if (s.phase === "syncing" || s.phase === "loading") return undefined;
+  const key = s.phase === "error" || s.phase === "setup" ? `${s.phase}|${s.error?.title ?? ""}` : "ok";
+  return key === prevKey && !manual ? undefined : { key, text: statusText(s, now) };
+}
+
 /** What clicking the status does; undefined = plain text. */
 export function statusAction(s: SyncStatus): "settings" | "retry" | undefined {
   if (s.phase === "setup") return "settings";

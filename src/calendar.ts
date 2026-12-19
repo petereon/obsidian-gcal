@@ -1,6 +1,6 @@
 import { type App, ItemView, Notice, sanitizeHTMLToDom, setIcon, TFile, type WorkspaceLeaf } from "obsidian";
 import { hm, isPast, keepAttr, type Mode, nowLine, scrollMinute, shiftAnchor, STRIP_TAGS, taskState, type TaskState, toolbarTitle, visibleRange } from "./calview";
-import { SETUP_NEEDED, statusAction, statusText } from "./humanize";
+import { liveText, SETUP_NEEDED, statusAction, statusText } from "./humanize";
 import { descriptionKind, person, textToLines, whenText } from "./format";
 import { calendarColor, monthCells, occurrences, packDay, weekAllDay } from "./layout";
 import type GcalEventsPlugin from "./main";
@@ -77,8 +77,9 @@ export class CalendarView extends ItemView {
   private modeSel!: HTMLSelectElement;
   private gcalSyncBtn?: HTMLButtonElement;
   private gcalStatusEl?: HTMLElement;
-  private gcalLiveEl?: HTMLElement; // visually hidden live region: announces phase/error changes, not the minute-by-minute age
-  private gcalLiveKey = "";
+  private gcalLiveEl?: HTMLElement; // visually hidden live region, the view's only one: see liveText
+  private gcalLiveKey = "ok";
+  private gcalAnnounceNext = false; // set by Sync/Retry: announce that sync's result once
   private gcalStatusKey = ""; // text|action|tooltip last drawn: the status is rebuilt only when it changes (keeps focus)
   private gcalEmptyKey = ""; // empty-state message last drawn ("" = none); a status change redraws only when it differs
 
@@ -134,7 +135,7 @@ export class CalendarView extends ItemView {
     this.gcalLiveEl = bar.createSpan({ cls: "gcal-sr-only", attr: { "aria-live": "polite" } });
     this.gcalSyncBtn = bar.createEl("button", { cls: "clickable-icon gcal-cal-sync", attr: { "aria-label": "Sync now" } });
     setIcon(this.gcalSyncBtn, "refresh-cw");
-    this.gcalSyncBtn.onclick = () => this.plugin.gcalSyncVisible(visibleRange(this.mode, this.anchor));
+    this.gcalSyncBtn.onclick = () => this.gcalRun("retry");
     this.modeSel = bar.createEl("select", { cls: "dropdown gcal-cal-mode", attr: { "aria-label": "View" } });
     this.modeSel.createEl("option", { value: "week", text: "Week" });
     this.modeSel.createEl("option", { value: "month", text: "Month" });
@@ -164,7 +165,10 @@ export class CalendarView extends ItemView {
 
   private gcalRun(action: "settings" | "retry" | undefined) {
     if (action === "settings") this.plugin.gcalOpenSettings();
-    else if (action === "retry") this.plugin.gcalSyncVisible(visibleRange(this.mode, this.anchor));
+    else if (action === "retry") {
+      this.gcalAnnounceNext = true;
+      this.plugin.gcalSyncVisible(visibleRange(this.mode, this.anchor));
+    }
   }
 
   /** Toolbar sync button and status text from plugin.gcalSyncStatus; called on every status change and each minute. */
@@ -178,10 +182,11 @@ export class CalendarView extends ItemView {
     btn.setAttribute("aria-busy", String(syncing));
     const text = statusText(s, Date.now()), action = statusAction(s), tip = s.phase === "setup" || s.phase === "error" ? s.error?.detail ?? "" : "";
     const key = `${text}|${action}|${tip}`;
-    const live = `${s.phase}|${s.error?.title ?? ""}`;
-    if (live !== this.gcalLiveKey && this.gcalLiveEl) {
-      this.gcalLiveKey = live;
-      this.gcalLiveEl.setText(text);
+    const say = liveText(this.gcalLiveKey, s, Date.now(), this.gcalAnnounceNext);
+    if (say && this.gcalLiveEl) {
+      this.gcalLiveKey = say.key;
+      this.gcalAnnounceNext = false;
+      this.gcalLiveEl.setText(say.text);
     }
     if (key !== this.gcalStatusKey) {
       this.gcalStatusKey = key;
@@ -210,7 +215,7 @@ export class CalendarView extends ItemView {
   // Centred over the (empty) grid; the overlay lets clicks through except on the message box. Text only via createEl({text}).
   private gcalRenderEmpty(main: HTMLElement) {
     const s = this.plugin.gcalSyncStatus;
-    const box = main.createDiv("gcal-cal-empty").createDiv({ cls: "gcal-cal-empty-box", attr: { role: "status" } });
+    const box = main.createDiv("gcal-cal-empty").createDiv("gcal-cal-empty-box"); // not a live region: the toolbar announcer is the only one
     const button = (text: string, action: "settings" | "retry") => {
       box.createEl("button", { cls: "mod-cta", text }).onclick = () => this.gcalRun(action);
     };
@@ -518,18 +523,20 @@ export class CalendarView extends ItemView {
       a.onclick = (ev) => { ev.preventDefault(); openNote(this.app, path, line); };
       if (line !== undefined) previews.set(path, [...(previews.get(path) ?? []), { line, out: li.createDiv("gcal-note-preview") }]);
     }
-    // previews read lazily from the vault cache (text only); a note that is gone or unreadable leaves them empty
+    // previews read lazily from the vault cache (text only); a note that is gone or unreadable collapses them
     for (const [path, rows] of previews) {
       const f = this.app.vault.getAbstractFileByPath(path);
-      if (!(f instanceof TFile)) continue;
+      const collapse = () => rows.forEach(({ out }) => out.addClass("is-empty"));
+      if (!(f instanceof TFile)) { collapse(); continue; }
       void this.app.vault.cachedRead(f).then((text) => {
         const lines = text.split("\n");
         for (const { line, out } of rows) {
           const text = refPreview(lines[line] ?? "");
           out.setText(text);
-          if (text) out.setAttribute("title", text); // the row is one line; the full preview on hover
+          out.toggleClass("is-empty", !text); // a line holding only the reference: no blank row
+          if (text) out.setAttribute("title", text); // the row is one line; the (80-character) preview on hover
         }
-      }, () => {});
+      }, collapse);
     }
   }
 }
