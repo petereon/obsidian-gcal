@@ -1,7 +1,8 @@
 // Errors and sync status as text for people (no obsidian import, unit-tested). Every string here is fixed or comes from
 // our own error classes (GcalError messages are fixed texts plus a settings value); raw JS, parser, exec or network
 // error text never reaches a title or detail.
-import { hm } from "./calview";
+import { clock } from "./calview";
+import { viewLocale } from "./locale";
 import { GcalError } from "./gcal";
 import { ymd } from "./range";
 import { StoreError } from "./store";
@@ -117,7 +118,7 @@ export function nextStatus(prev: SyncStatus, ev: StatusEvent): SyncStatus {
 export const noticeText = (h: HumanError): string => (h.detail ? `${h.title}. ${h.detail}` : h.title);
 
 /** Short toolbar text. Times are local; locale only affects the weekday name. */
-export function statusText(s: SyncStatus, now: number, locale?: string): string {
+export function statusText(s: SyncStatus, now: number, locale: string | undefined = viewLocale): string {
   switch (s.phase) {
     case "loading": return "Loading…";
     case "syncing": return "Syncing…";
@@ -129,7 +130,7 @@ export function statusText(s: SyncStatus, now: number, locale?: string): string 
   if (min < 1) return "Synced just now";
   if (min < 60) return `Synced ${min} min ago`;
   const at = new Date(s.lastOkAt);
-  const time = hm(at.getHours() * 60 + at.getMinutes());
+  const time = clock(at.getHours() * 60 + at.getMinutes(), locale);
   if (ymd(at) === ymd(new Date(now))) return `Synced today ${time}`;
   return `Synced ${new Intl.DateTimeFormat(locale, { weekday: "short" }).format(at)} ${time}`;
 }

@@ -9,6 +9,10 @@ Syncs Google Calendar into one YAML file in your vault, shows it as a week or mo
 
 Desktop only (`isDesktopOnly: true`, Obsidian 1.4.0 or newer). Sync runs the `gcloud` command line tool to get an access token, which needs Node and a local process; that does not exist on mobile.
 
+## Changes in 0.6.1
+
+- Dates and times in the calendar follow your regional settings (on macOS, including a region that differs from the app's language). Notes keep ISO dates.
+
 ## Changes in 0.6.0
 
 - Recurring meetings show **Last time**: the earlier occurrence's still-open tasks and its notes.

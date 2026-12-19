@@ -1,6 +1,7 @@
 import { type App, ItemView, Notice, sanitizeHTMLToDom, setIcon, TFile, type WorkspaceLeaf } from "obsidian";
-import { hm, isPast, keepAttr, type Mode, nowLine, scrollMinute, shiftAnchor, STRIP_TAGS, taskState, type TaskState, toolbarTitle, visibleRange } from "./calview";
+import { clock, isPast, keepAttr, type Mode, nowLine, scrollMinute, shiftAnchor, STRIP_TAGS, taskState, type TaskState, toolbarTitle, visibleRange } from "./calview";
 import { liveText, SETUP_NEEDED, statusAction, statusText } from "./humanize";
+import { viewLocale } from "./locale";
 import { declined, descriptionKind, joinLinks, person, textToLines, whenText } from "./format";
 import { calendarColor, monthCells, occurrences, packDay, weekAllDay } from "./layout";
 import type GcalEventsPlugin from "./main";
@@ -14,14 +15,13 @@ export const CALENDAR_VIEW = "gcal-events-calendar";
 const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? v : []);
 const pct = (x: number) => `${x * 100}%`;
 const title = (r: EventRecord) => String(displayTitle(r));
-const TIME = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }); // system locale, made once
+const at = (d: Date) => clock(d.getHours() * 60 + d.getMinutes());
 
 // Start and end of a timed record as wall-clock times (an overnight event shows its real times on both day segments).
 function timeRange(rec: EventRecord): string {
-  const t = TIME;
   const s = new Date((rec.start as GTime | undefined)?.dateTime ?? NaN), e = new Date((rec.end as GTime | undefined)?.dateTime ?? NaN);
   if (Number.isNaN(s.getTime())) return "";
-  return Number.isNaN(e.getTime()) ? t.format(s) : `${t.format(s)} – ${t.format(e)}`;
+  return Number.isNaN(e.getTime()) ? at(s) : `${at(s)} – ${at(e)}`;
 }
 
 // Opens a note through the vault API, at a line when given (same call as the obsidian-tasks plugin uses).
@@ -336,7 +336,7 @@ export class CalendarView extends ItemView {
     const week = weekRange(this.anchor);
     const occs = occurrences(this.plugin.events(), week);
     const days = Array.from({ length: 7 }, (_, i) => addDays(week.from, i));
-    const dow = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+    const dow = new Intl.DateTimeFormat(viewLocale, { weekday: "short" });
     const now = new Date();
     const wrap = main.createDiv("gcal-week");
 
@@ -369,7 +369,7 @@ export class CalendarView extends ItemView {
     sc.addEventListener("scroll", () => { if (Math.abs(sc.scrollTop - this.autoTop) > 2) this.scrollPending = false; }); // user scrolled: keep their place
     const grid = (this.gcalGridEl = sc.createDiv("gcal-week-grid"));
     const hours = grid.createDiv({ cls: "gcal-gutter gcal-week-hours", attr: { "aria-hidden": "true" } });
-    for (let h = 1; h < 24; h++) hours.createDiv({ cls: "gcal-hour", text: hm(h * 60) }).style.top = pct(h / 24);
+    for (let h = 1; h < 24; h++) hours.createDiv({ cls: "gcal-hour", text: clock(h * 60).replace(/:00(?=\s)/, "") }).style.top = pct(h / 24);
     for (const d of days) {
       const col = grid.createDiv("gcal-week-col");
       if (d === this.today) col.addClass("is-today");
@@ -388,8 +388,8 @@ export class CalendarView extends ItemView {
     const range = monthGrid(this.anchor);
     const cells = monthCells(occurrences(this.plugin.events(), range), range, 3);
     const month = this.anchor.slice(0, 7);
-    const dow = new Intl.DateTimeFormat(undefined, { weekday: "short" });
-    const firstOf = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+    const dow = new Intl.DateTimeFormat(viewLocale, { weekday: "short" });
+    const firstOf = new Intl.DateTimeFormat(viewLocale, { day: "numeric", month: "short" });
     const now = new Date();
     const wrap = main.createDiv("gcal-month");
 
@@ -408,7 +408,7 @@ export class CalendarView extends ItemView {
         const el = this.eventEl(cell, o.rec, `${o.rec.id}|${c.day}`, isPast(o, now), o.allDay ? "gcal-chip-allday" : "gcal-chip");
         if (!o.allDay) {
           el.createSpan({ cls: "gcal-dot", attr: { "aria-hidden": "true" } });
-          el.createSpan({ cls: "gcal-ev-time", text: hm(o.startMin) });
+          el.createSpan({ cls: "gcal-ev-time", text: clock(o.startMin) });
         }
         this.titleLine(el, o.rec);
       }

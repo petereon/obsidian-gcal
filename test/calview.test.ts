@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { hm, isPast, keepAttr, nowLine, safeHref, scrollMinute, shiftAnchor, STRIP_TAGS, taskState, toolbarTitle, visibleRange } from "../src/calview";
+import { clock, hm, isPast, keepAttr, nowLine, safeHref, scrollMinute, shiftAnchor, STRIP_TAGS, taskState, toolbarTitle, visibleRange } from "../src/calview";
 import type { Occurrence } from "../src/layout";
 import type { EventRecord } from "../src/schema";
 
@@ -79,4 +79,9 @@ test("hm", () => {
   expect(hm(0)).toBe("00:00");
   expect(hm(545)).toBe("09:05");
   expect(hm(1440)).toBe("24:00");
+});
+
+test("clock: a time of day the locale's way", () => {
+  expect(clock(545, "en-GB")).toBe("09:05");
+  expect(clock(13 * 60, "en-US")).toMatch(/^01:00\sPM$/);
 });

@@ -154,9 +154,9 @@ test("statusText", () => {
   expect(statusText({ phase: "idle", lastOkAt: now - 59_999 }, now)).toBe("Synced just now");
   expect(statusText({ phase: "idle", lastOkAt: now - 60_000 }, now)).toBe("Synced 1 min ago");
   expect(statusText({ phase: "idle", lastOkAt: now - 59 * 60_000 - 59_999 }, now)).toBe("Synced 59 min ago");
-  expect(statusText({ phase: "idle", lastOkAt: now - 60 * 60_000 }, now)).toBe("Synced today 14:30");
-  expect(statusText({ phase: "idle", lastOkAt: at(19, 14, 5) }, now)).toBe("Synced today 14:05");
-  expect(statusText({ phase: "idle", lastOkAt: at(14, 9, 0) }, now, "en-US")).toBe("Synced Mon 09:00");
+  expect(statusText({ phase: "idle", lastOkAt: now - 60 * 60_000 }, now, "en-GB")).toBe("Synced today 14:30");
+  expect(statusText({ phase: "idle", lastOkAt: at(19, 14, 5) }, now, "en-GB")).toBe("Synced today 14:05");
+  expect(statusText({ phase: "idle", lastOkAt: at(14, 9, 0) }, now, "en-GB")).toBe("Synced Mon 09:00");
   expect(statusText({ phase: "setup", error: SETUP_NEEDED }, now)).toBe("Set up Google Calendar");
   expect(statusText({ phase: "setup", error: BAD_PATH }, now)).toBe(BAD_PATH.title);
   expect(statusText({ phase: "error", error: { title: "Google sign-in needed" } }, now)).toBe("Sync failed: Google sign-in needed");

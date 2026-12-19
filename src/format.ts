@@ -1,3 +1,4 @@
+import { viewLocale } from "./locale";
 import { addDays, parseYmd } from "./range";
 import type { EventRecord, GTime } from "./schema";
 
@@ -47,10 +48,10 @@ export function joinLinks(rec: EventRecord): { url: string; label: string }[] {
   return [...found.values()].sort((a, b) => Number(b.label === "Join Zoom") - Number(a.label === "Join Zoom"));
 }
 
-/** `locale` defaults to the system locale; tests pass "en-US" for determinism. */
-export function whenText(rec: EventRecord, locale?: string): string {
+/** `locale` defaults to the user's regional one; tests pass it for determinism. */
+export function whenText(rec: EventRecord, locale: string | undefined = viewLocale): string {
   const day = new Intl.DateTimeFormat(locale, { weekday: "short", month: "short", day: "numeric" });
-  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" });
   const s = rec?.start as GTime | undefined, e = rec?.end as GTime | undefined;
   try {
     if (typeof s?.date === "string") {

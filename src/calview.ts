@@ -1,5 +1,6 @@
 // Pure helpers for the calendar view (no obsidian import, unit-tested).
 import type { Occurrence } from "./layout";
+import { viewLocale } from "./locale";
 import { monthGrid, parseYmd, type Range, weekRange, ymd } from "./range";
 
 export type Mode = "week" | "month";
@@ -28,8 +29,8 @@ export function shiftAnchor(mode: Mode, anchor: string, dir: 1 | -1): string {
   return ymd(mode === "week" ? new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7 * dir) : new Date(d.getFullYear(), d.getMonth() + dir, 1));
 }
 
-/** "December 14 – 20, 2026" / "December 2026", in `locale` (system default when omitted). */
-export function toolbarTitle(mode: Mode, anchor: string, locale?: string): string {
+/** "December 14 – 20, 2026" / "December 2026", in `locale`. */
+export function toolbarTitle(mode: Mode, anchor: string, locale: string | undefined = viewLocale): string {
   if (mode === "month") return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(parseYmd(anchor));
   const r = weekRange(anchor);
   const last = parseYmd(r.to);
@@ -63,3 +64,6 @@ export function isPast(o: Occurrence, now: Date): boolean {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 export const hm = (min: number): string => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
+/** A time of day for display, in the user's locale (`hm` is the fixed 24-hour form). */
+export const clock = (min: number, locale: string | undefined = viewLocale): string =>
+  new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(new Date(2000, 0, 1, 0, min));

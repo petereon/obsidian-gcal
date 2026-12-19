@@ -2,6 +2,7 @@ import { debounce, type Editor, MarkdownView, normalizePath, Notice, Plugin, req
 import { authHeaders, type FetchJson, GcalError, getToken, listCalendars } from "./gcal";
 import { BAD_PATH, fetchError, type HumanError, humanError, NOT_READY, noticeText, partialError, SETUP_NEEDED, type StatusEvent, nextStatus, type SyncStatus } from "./humanize";
 import { CALENDAR_VIEW, CalendarView } from "./calendar";
+import { detectViewLocale } from "./locale";
 import { currentMeetings, meetingNote } from "./meeting";
 import { EventSuggestModal, LocalEventModal } from "./modals";
 import { frontmatterRefs, parseInlineRefLines, parseInlineRefs, parseTaskRefs, RefIndex, type TaskRef, toggleTaskLine } from "./refs";
@@ -41,6 +42,7 @@ export default class GcalEventsPlugin extends Plugin {
   gcalSyncStatus: SyncStatus = { phase: "loading" }; // shown in every calendar view's toolbar; set only via gcalStatus
 
   async onload() {
+    detectViewLocale();
     const { data, changed } = migrateSettings(await this.loadData());
     this.settings = { ...defaultSettings(), ...data };
     if (changed) await this.saveSettings();

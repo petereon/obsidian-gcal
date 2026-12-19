@@ -43,9 +43,10 @@ test("whenText: all-day", () => {
 
 test("whenText: timed", () => {
   expect(whenText(rec({ start: { dateTime: iso(2026, 12, 18, 10) }, end: { dateTime: iso(2026, 12, 18, 11, 30) } }), "en-US"))
-    .toBe("Fri, Dec 18, 10:00 – 11:30");
+    .toMatch(/^Fri, Dec 18, 10:00\sAM – 11:30\sAM$/);
   expect(whenText(rec({ start: { dateTime: iso(2026, 12, 18, 22) }, end: { dateTime: iso(2026, 12, 19, 1) } }), "en-US"))
-    .toBe("Fri, Dec 18, 22:00 – Sat, Dec 19, 01:00");
+    .toMatch(/^Fri, Dec 18, 10:00\sPM – Sat, Dec 19, 01:00\sAM$/);
+  expect(whenText(rec({ start: { dateTime: iso(2026, 12, 18, 22) } }), "en-GB")).toMatch(/18 Dec.*22:00$/);
 });
 
 test("whenText: junk", () => {
