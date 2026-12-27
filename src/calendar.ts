@@ -385,7 +385,7 @@ export class CalendarView extends ItemView {
     }
   }
 
-  // One meeting on the day page: the opened one shows everything, the others their name and open tasks.
+  // One meeting on the day page: the opened one shows everything, the others their name and how many tasks are done.
   private gcalMeeting(parent: HTMLElement, o: Occurrence, now: Date) {
     const r = o.rec, open = this.isSelected(r), past = isPast(o, now), said = declined(r), m = nowMinute(now);
     const running = !o.allDay && o.day === ymd(now) && o.startMin <= m && m < o.endMin;
@@ -415,22 +415,27 @@ export class CalendarView extends ItemView {
     button.onclick = () => this.select(open ? null : r.id);
 
     const pending = tasks.filter((t) => !t.task.done);
+    // Done out of all, read at a glance: on every meeting that has tasks, past or declined too.
+    if (tasks.length) {
+      const done = tasks.length - pending.length;
+      const count = head.createSpan({ cls: "gcal-mtg-count", attr: { role: "img", "aria-label": `${done} of ${tasks.length} tasks done` } });
+      count.toggleClass("is-done", !pending.length);
+      count.createSpan({ text: `${done}/${tasks.length}` });
+      setIcon(count.createSpan("gcal-mtg-count-icon"), "check-circle-2");
+    }
     if (!open) {
       const { carried } = this.gcalOwed(o, now);
       const note = [
         said && "declined",
         !r.remote && "local event",
         r.remote?.state === "missing" && "removed from Google Calendar",
-        past && pending.length && `${pending.length} open`,
         carried && `${carried} open from last time`,
-        !pending.length && tasks.length && "tasks done",
       ].filter(Boolean).join(", ");
       if (note) head.createSpan({ cls: "gcal-mtg-note", text: note });
     }
     if (running) body.createEl("p", { cls: "gcal-now-label", text: this.gcalLeft(o.endMin), attr: { "data-gcal-end": String(o.endMin) } });
     if (open) return this.gcalDetail(body, o);
     if (running) this.gcalJoin(body.createDiv("gcal-detail-actions"), r);
-    if (!past && !said && pending.length) this.gcalTaskList(body, pending);
   }
 
   private gcalRenderOwed() {

@@ -229,6 +229,10 @@
 .gcal-cal .gcal-mtg-name { min-width: 0; overflow-wrap: anywhere; }
 .gcal-cal .gcal-dot { flex: none; box-sizing: border-box; width: 8px; height: 8px; border-radius: 50%; background: var(--gcal-c); }
 .gcal-cal .gcal-mtg-note { font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.gcal-cal .gcal-mtg-count { display: inline-flex; align-items: center; gap: var(--size-2-1); font-size: var(--font-ui-smaller); color: var(--text-accent); font-weight: var(--font-semibold); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gcal-cal .gcal-mtg-count.is-done { color: var(--text-muted); }
+.gcal-cal .gcal-mtg-count-icon { display: inline-flex; }
+.gcal-cal .gcal-mtg-count .svg-icon { width: 1.15em; height: 1.15em; }
 .gcal-cal .gcal-now-label { margin: var(--size-2-1) 0 0; font-size: var(--font-ui-small); color: var(--text-accent); font-weight: var(--font-semibold); }
 .gcal-cal .gcal-mtg > .gcal-mtg-body > .gcal-tasks { margin-top: var(--size-2-2); }
 .gcal-cal .gcal-gap { padding: var(--size-2-3) var(--size-4-3) var(--size-2-3) calc(4.5rem + var(--size-4-6)); border-top: 1px solid var(--divider-color); font-size: var(--font-ui-smaller); color: var(--text-muted); }
