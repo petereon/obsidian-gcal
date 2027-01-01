@@ -92,7 +92,7 @@ An ID keeps working when the event is renamed or moved.
 
 ### Showing titles instead of IDs (optional)
 
-With the `obsidian-chip-annotations` plugin, add a rule in its settings:
+With the [`obsidian-chip-annotations`](https://github.com/petereon/obsidian-chip-annotations) plugin, add a rule in its settings:
 
 - Regex: `\[event::\s*(evt-[a-z2-7]{8})\s*\]`
 - Transform: `(_, id) => app.plugins.plugins['gcal-events']?.title(id) ?? id`
